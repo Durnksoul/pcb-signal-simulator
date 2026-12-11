@@ -13,16 +13,8 @@ async function openPanel(page, id, title) {
   }
 }
 
-export function openAssistant() {
-  return openPanel('/iframe/index.html', 'diff-net-review', '差分网络助手')
-}
-
-export function openImpedance() {
-  return openPanel('/iframe/impedance.html', 'trace-impedance', '走线阻抗估算')
-}
-
 export function openHdmi() {
-  return openPanel('/iframe/hdmi.html', 'hdmi-channel', 'HDMI 1080p60 初筛')
+  return openPanel('/iframe/hdmi.html', 'hdmi-channel', 'HDMI 初筛')
 }
 
 export function openModelSettings() {

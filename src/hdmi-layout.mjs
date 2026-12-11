@@ -1,6 +1,5 @@
-import { parseNetlist } from './detect.mjs'
-import { readSection } from './impedance.mjs'
-import { currentBoard, readNames } from './pcb.mjs'
+import { currentBoard, parseNetlist, readNames } from './pcb-board.mjs'
+import { readSection } from './microstrip.mjs'
 
 const MIL = 0.0254
 const hdmiPins = [['D2', '1', '3'], ['D1', '4', '6'], ['D0', '7', '9'], ['CLK', '10', '12']]

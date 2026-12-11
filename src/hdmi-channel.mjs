@@ -1,8 +1,6 @@
-import { microstrip } from './impedance.mjs'
+import { microstrip } from './microstrip.mjs'
+import { defaultHdmiMode, tmdsUnavailable } from './hdmi-mode.mjs'
 
-const BIT_RATE = 1.485e9
-const UI = 1 / BIT_RATE
-const NYQUIST = BIT_RATE / 2
 const ZREF = 100
 const C0 = 299792458
 const RHO = 1.72e-8
@@ -152,7 +150,7 @@ function fft(real, imag, inverse = false) {
   if (inverse) for (let i = 0; i < n; i++) real[i] /= n
 }
 
-function makeEye(parts, scenario) {
+function makeEye(parts, timing) {
   const samples = 64
   const bits = new Uint8Array(2048)
   const n = bits.length * samples
@@ -164,11 +162,11 @@ function makeEye(parts, scenario) {
     real.fill(bits[i] ? 1 : -1, i * samples, (i + 1) * samples)
   }
   fft(real, imag)
-  const dt = UI / samples
+  const dt = timing.ui / samples
   for (let i = 0; i <= n / 2; i++) {
     const f = i / (n * dt)
-    const [re, im] = f <= 12e9 ? transfer(parts, f).s21 : [0, 0]
-    const rolloff = Math.exp(-0.5 * (2 * Math.PI * f * scenario.rise * 1e-12 / 2.5631) ** 2)
+    const [re, im] = f <= timing.eyeBandwidth ? transfer(parts, f).s21 : [0, 0]
+    const rolloff = Math.exp(-0.5 * (2 * Math.PI * f * timing.risePs * 1e-12 / 2.5631) ** 2)
     const x = (real[i] * re - imag[i] * im) * rolloff
     const y = (real[i] * im + imag[i] * re) * rolloff
     real[i] = x
@@ -205,23 +203,33 @@ function makeEye(parts, scenario) {
   return { height, width: height >= 0.5 ? (right - left + 1) / samples : 0, traces };
 }
 
-export function simulateHdmi(layout, lane) {
+const sweepEndHz = mode => Math.max(6e9, 3 * mode.nyquistMHz * 1e6)
+
+export function simulateHdmi(layout, lane, mode = defaultHdmiMode) {
+  if (!mode.supported) throw new Error(tmdsUnavailable)
+  const nyquist = mode.nyquistMHz * 1e6
+  const ui = 1 / (mode.requiredTmdsLaneGbps * 1e9)
+  const upperLossHz = Math.max(3e9, 3 * nyquist)
+  const sweepMaxHz = sweepEndHz(mode)
   const cases = Object.fromEntries(Object.entries(scenarios).map(([key, scenario]) => {
     const { parts, order, length } = makeChannel(layout, scenario)
     const prepared = prepare(parts, scenario)
     const sweep = Array.from({ length: 161 }, (_, i) => {
-      const frequency = 10e6 * (600 ** (i / 160))
+      const frequency = 10e6 * ((sweepMaxHz / 10e6) ** (i / 160))
       const result = transfer(prepared, frequency)
       return { frequency, s11: db(result.s11), s21: db(result.s21) }
     })
-    const atNyquist = transfer(prepared, NYQUIST)
+    const atNyquist = transfer(prepared, nyquist)
     const at3G = transfer(prepared, 3e9)
-    const clockLoss = -db(transfer(prepared, 148.5e6).s21)
-    const eye = lane === 'CLK' ? null : makeEye(prepared, scenario)
-    if (![db(atNyquist.s21), db(at3G.s21), ...(eye ? [eye.height, eye.width] : [])].every(Number.isFinite)) {
+    const upperLoss = upperLossHz === 3e9 ? -db(at3G.s21) : -db(transfer(prepared, upperLossHz).s21)
+    const clockLoss = -db(transfer(prepared, mode.clockMHz * 1e6).s21)
+    const risePs = Math.min(scenario.rise, ui * 1e12 * (key === 'typical' ? 0.30 : 0.45))
+    const eye = lane === 'CLK' ? null : makeEye(prepared, { ui, risePs, eyeBandwidth: Math.max(12e9, 6 * nyquist) })
+    if (![db(atNyquist.s21), upperLoss, clockLoss, ...(eye ? [eye.height, eye.width] : [])].every(Number.isFinite)) {
       throw new Error('通道仿真未得到有限结果。')
     }
-    return [key, { sweep, eye, order, length, s11: db(atNyquist.s11), loss: -db(atNyquist.s21), loss3: -db(at3G.s21), clockLoss }]
+    return [key, { sweep, eye, order, length, s11: db(atNyquist.s11), loss: -db(atNyquist.s21),
+      loss3: -db(at3G.s21), upperLoss, clockLoss, risePs }]
   }))
   const summary = layout.spans.map(span => ({ layer: span.layer, reference: span.section.reference,
     ground: span.lines.filter(line => line.ground).reduce((sum, line) => sum + line.length, 0),
@@ -238,12 +246,14 @@ export function simulateHdmi(layout, lane) {
     eye.height >= 0.70 && eye.width >= 0.55 && cases.stress.loss <= 3
   const decision = insufficient ? 'unknown' : passes ? 'works' : 'fails'
   const verdict = { works: '预计能用（板内初筛）', fails: '预计不能用（板内初筛）', unknown: '数据不足，无法判断能否使用' }[decision]
-  return { cases, summary, verdict, decision }
+  return { cases, summary, verdict, decision, mode, upperLossMHz: upperLossHz / 1e6, sweepMaxMHz: sweepMaxHz / 1e6 }
 }
 
-export function exportHdmiSpice(layout) {
+export function exportHdmiSpice(layout, mode = defaultHdmiMode) {
+  if (!mode.supported) throw new Error(tmdsUnavailable)
   const parts = makeChannel(layout, scenarios.typical).parts
   const lines = ['* PCB signal simulation - lossless odd-mode AC cross-check, 100-ohm ports',
+    `* ${mode.width} x ${mode.height} @ ${mode.refreshHz} Hz, ${mode.color} ${mode.depth}-bit, Nyquist ${mode.nyquistMHz} MHz`,
     'Vdrive src 0 AC 2', 'Rsource src in 100', 'Eincident incident 0 src 0 0.5', 'Ereflect refl 0 in incident 1']
   let from = 'in'
   for (const [i, part] of parts.entries()) {
@@ -256,6 +266,6 @@ export function exportHdmiSpice(layout) {
     else lines.push(`Tpcb${i} ${from} 0 ${to} 0 Z0=${part.z0.toFixed(6)} TD=${(part.length * part.td).toExponential(8)}`)
     from = to
   }
-  lines.push(`Rload ${from} 0 100`, `Eout out 0 ${from} 0 1`, '.ac dec 300 10Meg 6G', '.end')
+  lines.push(`Rload ${from} 0 100`, `Eout out 0 ${from} 0 1`, `.ac dec 300 10Meg ${sweepEndHz(mode) / 1e9}G`, '.end')
   return lines.join('\n') + '\n'
 }

@@ -94,6 +94,8 @@ footer { position: sticky; bottom: 0; border-top: 1px solid var(--line); }
 .hdmi select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--surface); }
 .hdmi .hdmi-select select { display: block; width: 100%; margin-top: 5px; }
 .hdmi .hdmi-select input { display: block; width: 100%; margin-top: 5px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.hdmi .hdmi-timing { margin: 8px 0; }
+.hdmi-clock-field { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .hdmi .impedance-table { min-width: 0; }
 .hdmi .impedance-table :is(th, td):first-child { text-align: left; white-space: normal; }
 .hdmi-chart-picker { align-items: center; }

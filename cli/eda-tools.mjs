@@ -1,13 +1,17 @@
 import { loadHdmiPairs, readHdmiLayout } from '../src/hdmi-layout.mjs'
 import { simulateHdmi } from '../src/hdmi-channel.mjs'
+import { resolveHdmiMode, tmdsUnavailable } from '../src/hdmi-mode.mjs'
 
 function summarizeChannel({ result, layout, pair }, plotData) {
   const cases = Object.fromEntries(Object.entries(result.cases).map(([name, value]) => [name, {
     lengthMm: value.length,
-    loss742MHzDb: value.loss,
-    reflection742MHzDb: value.s11,
+    nyquistLossDb: value.loss,
+    nyquistReflectionDb: value.s11,
+    upperLossDb: value.upperLoss,
     loss3GHzDb: value.loss3,
-    clockLoss148MHzDb: value.clockLoss,
+    clockLossDb: value.clockLoss,
+    ...(result.mode.nyquistMHz === 742.5 ? { loss742MHzDb: value.loss, reflection742MHzDb: value.s11 } : {}),
+    ...(result.mode.clockMHz === 148.5 ? { clockLoss148MHzDb: value.clockLoss } : {}),
     eyeHeight: value.eye?.height,
     eyeWidthUi: value.eye?.width,
   }]))
@@ -15,7 +19,7 @@ function summarizeChannel({ result, layout, pair }, plotData) {
   const longest = sections.reduce((best, section) => (!best || section.length > best.length ? section : best), null)
   return {
     lane: pair.lane, connector: pair.connector, source: layout.source, p: pair.p, n: pair.n,
-    decision: result.decision, verdict: result.verdict, cases,
+    decision: result.decision, verdict: result.verdict, upperLossMHz: result.upperLossMHz, cases,
     referencedSpans: result.summary,
     layerChangesPerTrace: layout.vias.length,
     longestImpedanceSection: longest ? { lengthMm: longest.length, ohms: longest.ohms, layer: longest.layer } : null,
@@ -39,6 +43,9 @@ export async function run(api, args) {
   }
   const candidates = snapshot.pairs.filter(pair => pair.connector === args.connector)
   if (!candidates.length) throw new Error(`No HDMI connector ${args.connector} was found on the active PCB.`)
+  const mode = resolveHdmiMode(args.mode)
+  const scope = 'PCB-only HDMI TMDS screening, simulated, no hardware measurement'
+  if (!mode.supported) return { board, mode, decision: 'unknown', channels: [], scope, detail: tmdsUnavailable }
   const lanes = args.lane === 'ALL' ? ['CLK', 'D0', 'D1', 'D2'] : [args.lane]
   const channels = []
   for (const lane of lanes) {
@@ -49,7 +56,7 @@ export async function run(api, args) {
     }
     try {
       const layout = await readHdmiLayout(api, snapshot, pair)
-      const result = simulateHdmi(layout, pair.lane)
+      const result = simulateHdmi(layout, pair.lane, mode)
       channels.push(summarizeChannel({ result, layout, pair }, args.plotData === true && lanes.length === 1))
     } catch (error) {
       channels.push({ lane, decision: 'unknown', detail: String(error?.message || error) })
@@ -57,5 +64,5 @@ export async function run(api, args) {
   }
   const decision = channels.some(channel => channel.decision === 'fails') ? 'fails' :
     channels.every(channel => channel.decision === 'works') ? 'works' : 'unknown'
-  return { board, decision, channels, scope: 'PCB-only 1080p60 8-bit screening, simulated, no hardware measurement' }
+  return { board, mode, decision, channels, scope }
 }

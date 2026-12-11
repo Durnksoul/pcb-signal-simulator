@@ -3,22 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HDMI 1080p60 初筛</title>
+  <title>HDMI 初筛</title>
   <link rel="stylesheet" href="/iframe/style.css">
   <script defer src="/iframe/hdmi.js"></script>
 </head>
 <body class="impedance hdmi">
   <header class="toolbar">
-    <div><h1>HDMI 1080p60 初筛</h1><div id="board"></div></div>
+    <div><h1>HDMI 初筛</h1><div id="board"></div></div>
     <button id="reload" type="button">读取 PCB 选中走线</button>
   </header>
   <main>
     <div id="status" role="status" aria-live="polite"></div>
     <form id="pair-form" class="impedance-card">
       <fieldset id="pair-fields" disabled>
+        <div class="field-grid">
+          <label>分辨率<select id="resolution"></select></label>
+          <label>刷新率<select id="refresh-rate"></select></label>
+          <label id="custom-refresh-field" hidden>自定义刷新率（Hz）<input id="custom-refresh" type="number" min="20" max="1000" step="any" value="60"></label>
+          <label>颜色格式<select id="color-format"><option value="rgb">RGB / 4:4:4</option><option value="y420">YCbCr 4:2:0</option></select></label>
+          <label>色深<select id="color-depth"><option value="8">8-bit</option><option value="10">10-bit</option><option value="12">12-bit</option></select></label>
+        </div>
+        <details class="hdmi-timing">
+          <summary>输入 EDID 像素时钟</summary>
+          <label class="hdmi-clock-field">像素时钟（MHz）<input id="pixel-clock" type="number" min="0.001" max="16000" step="any" placeholder="留空使用档位预设"></label>
+        </details>
+        <p id="mode-info" class="field-note" aria-live="polite"></p>
         <div class="hdmi-select">
           <label>HDMI 差分对<select id="pair" required></select></label>
-          <button class="primary" type="submit">仿真该差分对</button>
+          <button id="pair-analysis" class="primary" type="submit">仿真该差分对</button>
           <button id="port-analysis" type="button">判断整个 HDMI 口</button>
         </div>
       </fieldset>
@@ -66,7 +78,7 @@
     <section id="port-report" class="impedance-card" hidden>
       <h2 id="port-verdict"></h2>
       <ul id="port-results"></ul>
-      <p class="field-note">1080p60 8-bit 板内通道初筛，未实测。</p>
+      <p id="port-mode" class="field-note"></p>
     </section>
   </main>
 </body>

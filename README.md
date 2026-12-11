@@ -8,7 +8,7 @@
 
 ## 中文
 
-适用于嘉立创 EDA 专业版的 PCB 扩展。支持差分对与网络类识别、走线阻抗估算，以及 HDMI 1080p60（8-bit）板内通道初筛。
+适用于嘉立创 EDA 专业版的 HDMI 板内通道初筛扩展。
 
 ### 构建与安装
 
@@ -25,12 +25,14 @@ npm run build
 
 | 功能 | 用法 |
 | --- | --- |
-| 扫描差分网络 | 识别 HDMI、USB 和以太网等常见差分对。确认后可写入差分对、网络类或等长网络组。 |
-| 走线阻抗估算 | 选择单端网络或一对 P/N，核对端点、叠层和参考地。查看外层直线的线宽、间距、长度与截面阻抗。 |
-| HDMI 1080p60 初筛 | 在 PCB 选走线或在面板选 HDMI Type A 差分对。查看板内路径、地铜覆盖、沿程阻抗、差分反射、插入损耗和数据眼图。可逐对计算，也可一次判断整个 HDMI 口。 |
+| HDMI 初筛 | 在 PCB 选走线或在面板选 HDMI Type A 差分对。独立选择分辨率与刷新率，查看板内路径、地铜覆盖、沿程阻抗、差分反射、插入损耗和数据眼图。可逐对计算，也可一次判断整个 HDMI 口。 |
 | SPICE 网表导出 | 从 HDMI 结果导出 `.cir`，可在 LTspice 或 ngspice 中复核无损 AC 扫频。 |
 
 HDMI 功能使用分段传输线和通孔寄生模型，适用于可追踪的外层直线与贯穿通孔。报告显示「预计能用」「预计不能用」或「数据不足」。这是基于工程阈值的板内估算，条件包括 100 Ω 差分端口、所选叠层和近似损耗参数。收发器、线缆、串扰和实测结果会影响整机判断。安装包已包含内置求解代码。 [微带模型背景](https://qucs.sourceforge.net/tech/node75.html) · [TI 边耦合微带近似](https://www.ti.com/lit/ug/snla188/snla188.pdf#page=27)
+
+- **档位**。默认 1080p60 RGB 8-bit。分辨率预设覆盖 720p、1080p、1440p、超宽屏、4K、5K 和 8K。刷新率可选常见影视及电竞档位，也可自行输入。颜色格式支持 RGB / 4:4:4、YCbCr 4:2:0 和 8、10、12-bit 色深。4:2:0 需要两端及 EDID 支持。
+- **时序**。常见 CTA 档位使用标称像素时钟，其他档位采用 CVT-RBv2 估算。已知 EDID 像素时钟时可手动填入。求解器按所选档位计算 TMDS 时钟、数据速率和奈奎斯特频率，并按位周期缩放假设边沿。
+- **带宽边界**。超过 340 MHz 的 TMDS 字符速率要求两端支持 SCDC 和扰码。TMDS 眼图计算限于 600 MHz 及以下。超限档位会提示另评 FRL 或调整色度及位深。 [AMD HDMI 时钟说明](https://docs.amd.com/r/en-US/pg236-v-hdmi-rx-ss/Clocking) · [HDMI 带宽说明](https://www.hdmi.org/spec2sub/res-bandwidth)
 
 ### AI 模型
 
@@ -48,10 +50,10 @@ HDMI 功能使用分段传输线和通孔寄生模型，适用于可追踪的外
 lceda-pro doctor | Out-String
 lceda-pro session list | Out-String
 lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"pairs"}' | Out-String
-lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"analyze","connector":"USB5","lane":"ALL"}' --timeout 45000 | Out-String
+lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"analyze","connector":"USB5","lane":"ALL","mode":{"resolution":"4k","refreshHz":60}}' --timeout 45000 | Out-String
 ```
 
-`lane` 可选 `CLK`、`D0`、`D1`、`D2` 或 `ALL`。单对分析时可加 `"plotData":true` 获得阻抗曲线、扫频和眼图采样。CLI 返回 JSON，桌面 AI 可读取 `decision`、`channels` 和 `scope`。这两个调用只读 PCB。
+`lane` 可选 `CLK`、`D0`、`D1`、`D2` 或 `ALL`。省略 `mode` 时使用 1080p60 RGB 8-bit。可在 `mode` 中选择 `color`（`rgb` 或 `y420`）、`depth`（8、10 或 12），也可手填 `pixelClockMHz`。预设分辨率 ID 见 [档位定义](src/hdmi-mode.mjs)。单对分析时可加 `"plotData":true` 获得阻抗曲线、扫频和眼图采样。CLI 返回 JSON，桌面 AI 可读取 `mode`、`decision`、`channels` 和 `scope`。这两个调用只读 PCB。
 
 支持本地 MCP 的桌面端可把**嘉立创官方 CLI**作为 MCP 服务。把 `command` 改为本机 EDA 可执行文件路径，项目根目录下生成的 `dist/pcb-signal-cli.js` 也建议使用绝对路径传给 `invoke`。国际版将 `lceda-pro` 换成 `easyeda-pro`。 [嘉立创官方 CLI 文档](https://prodocs.lceda.cn/cn/api/guide/cli.html)
 
@@ -68,7 +70,7 @@ lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args 
 
 ## English
 
-A JLCEDA Pro PCB extension for differential-pair and net-class detection, trace impedance estimates, and board-only HDMI 1080p60 (8-bit) channel screening.
+A JLCEDA Pro extension for board-only HDMI channel screening.
 
 ### Build and install
 
@@ -85,12 +87,14 @@ In JLCEDA Pro, open **Advanced → Extension Manager → Import**. Import `插�
 
 | Feature | Use |
 | --- | --- |
-| Differential-pair scan | Find common HDMI, USB, and Ethernet pairs. Review the candidates before creating pairs, net classes, or matched-length groups. |
-| Trace impedance | Select a single net or a P/N pair, then verify endpoints, stackup, and reference ground. Review outer-layer straight segments, dimensions, and estimated impedance. |
-| HDMI 1080p60 screening | Select a PCB trace or pick an HDMI Type A pair in the panel. Review the routed path, ground coverage, impedance profile, differential S-parameters, and simulated data eye. Screen one pair or the whole port. |
+| HDMI screening | Select a PCB trace or pick an HDMI Type A pair. Choose resolution and refresh rate independently, then inspect ground coverage, impedance, differential S-parameters, and data eyes. Screen one pair or the whole port. |
 | SPICE export | Export a `.cir` deck for a lossless AC cross-check in LTspice or ngspice. |
 
 HDMI screening uses segmented transmission lines and a lumped through-via model for traceable straight outer-layer routes. It reports “expected to work,” “expected not to work,” or “insufficient data” against engineering screening thresholds. The estimate uses 100 Ω differential ports, the board stackup, and approximate losses. Actual performance depends on the transmitter, receiver, cable, crosstalk, and hardware measurements. The extension bundles its numerical solver. [Microstrip model](https://qucs.sourceforge.net/tech/node75.html) · [TI edge-coupled microstrip approximation](https://www.ti.com/lit/ug/snla188/snla188.pdf#page=27)
+
+- **Display modes**. The default is 1080p60 RGB 8-bit. Resolution presets include 720p, 1080p, 1440p, ultrawide, 4K, 5K, and 8K. Choose a common refresh rate or enter your own. Choose RGB / 4:4:4 or YCbCr 4:2:0 and 8-, 10-, or 12-bit depth. Both endpoints and the EDID must support 4:2:0.
+- **Timing**. Standard CTA modes use nominal pixel clocks. Other combinations use a CVT-RBv2 estimate. An EDID pixel clock can override the estimate. The selected timing determines TMDS rate, clock, and Nyquist frequency. Assumed source edges scale with the unit interval.
+- **Bandwidth limits**. Above a 340 MHz TMDS character rate, the endpoints need SCDC and scrambling. TMDS eye estimation covers character rates up to 600 MHz. Modes above that limit are marked for a separate FRL assessment or a different color format or depth. [AMD HDMI clocking](https://docs.amd.com/r/en-US/pg236-v-hdmi-rx-ss/Clocking) · [HDMI bandwidth overview](https://www.hdmi.org/spec2sub/res-bandwidth)
 
 ### AI models
 
@@ -108,9 +112,9 @@ Keep JLCEDA Pro open on the target PCB. After `npm run build`, pass `dist/pcb-si
 lceda-pro doctor | Out-String
 lceda-pro session list | Out-String
 lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"pairs"}' | Out-String
-lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"analyze","connector":"USB5","lane":"ALL"}' --timeout 45000 | Out-String
+lceda-pro invoke --session SESSION_ID --code-file dist/pcb-signal-cli.js --args '{"operation":"analyze","connector":"USB5","lane":"ALL","mode":{"resolution":"4k","refreshHz":60}}' --timeout 45000 | Out-String
 ```
 
-Valid lanes are `CLK`, `D0`, `D1`, `D2`, and `ALL`. Add `"plotData":true` to a single-lane request for sampled eye, impedance, and sweep data. The JSON summary includes `decision`, `channels`, and `scope`. Both operations are read-only.
+Valid lanes are `CLK`, `D0`, `D1`, `D2`, and `ALL`. Omitting `mode` selects 1080p60 RGB 8-bit. Use `mode.color` (`rgb` or `y420`), `mode.depth` (8, 10, or 12), and optionally `mode.pixelClockMHz`. See [the available resolution IDs](src/hdmi-mode.mjs). Add `"plotData":true` to a single-lane request for sampled eye, impedance, and sweep data. The JSON summary includes `mode`, `decision`, `channels`, and `scope`. Both operations are read-only.
 
 For an AI desktop client that supports local MCP servers, use the **official JLCEDA CLI** with the JSON configuration above. Set `command` to the installed executable and use an absolute path to the built script when calling `invoke`. International clients use `easyeda-pro`. [Official CLI documentation](https://prodocs.lceda.cn/en/api/guide/cli.html)

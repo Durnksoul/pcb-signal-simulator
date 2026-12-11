@@ -21,10 +21,9 @@ if (typeof manifest.uuid !== 'string' || !/^[a-z0-9]{32}$/.test(manifest.uuid) |
 
 const zip = new JSZip()
 const packageFiles = [
-  'extension.json', 'iframe/index.html', 'iframe/style.css', 'iframe/impedance.html', 'iframe/hdmi.html', 'iframe/ai-models.html', 'README.md',
-  'src/index.js', 'src/detect.mjs', 'src/pcb.mjs', 'src/app.mjs',
-  'src/impedance.mjs', 'src/impedance-app.mjs',
-  'src/hdmi-layout.mjs', 'src/hdmi-channel.mjs', 'src/hdmi-app.mjs',
+  'extension.json', 'iframe/style.css', 'iframe/hdmi.html', 'iframe/ai-models.html', 'README.md',
+  'src/index.js', 'src/pcb-board.mjs', 'src/microstrip.mjs',
+  'src/hdmi-layout.mjs', 'src/hdmi-channel.mjs', 'src/hdmi-app.mjs', 'src/hdmi-mode.mjs',
   'src/ai-models.mjs', 'src/ai-models-app.mjs',
   'cli/eda-tools.mjs',
   'package.json', 'package-lock.json', 'build.mjs',
@@ -60,8 +59,6 @@ async function bundleProject(entry, globalName, footer) {
 
 for (const [entry, output, globalName] of [
   ['src/index.js', 'dist/index.js', 'edaEsbuildExportName'],
-  ['src/app.mjs', 'iframe/app.js', undefined],
-  ['src/impedance-app.mjs', 'iframe/impedance.js', undefined],
   ['src/hdmi-app.mjs', 'iframe/hdmi.js', undefined],
   ['src/ai-models-app.mjs', 'iframe/ai-models.js', undefined],
 ]) {

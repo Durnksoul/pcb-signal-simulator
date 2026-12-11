@@ -2,8 +2,8 @@
   "name": "pcb-differential-assistant",
   "uuid": "4e795ff631e04cc2b7ea8e84c1fd8e6f",
   "displayName": "PCB信号仿真",
-  "description": "估算 PCB 走线阻抗和 HDMI 通道眼图，识别差分对和网络类",
-  "version": "0.3.3",
+  "description": "按分辨率和刷新率估算 HDMI 板内通道阻抗、损耗和眼图",
+  "version": "0.4.0",
   "publisher": "soul",
   "engines": { "eda": ">=4.1.105 <5.0.0" },
   "categories": "PCB",
@@ -17,16 +17,8 @@
       "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-menu",
       "title": "PCB信号仿真",
       "menuItems": [{
-        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-scan",
-        "title": "扫描差分网络",
-        "registerFn": "openAssistant"
-      }, {
-        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-impedance",
-        "title": "走线阻抗估算",
-        "registerFn": "openImpedance"
-      }, {
         "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-hdmi",
-        "title": "HDMI 1080p60 初筛",
+        "title": "HDMI 初筛",
         "registerFn": "openHdmi"
       }, {
         "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-ai",

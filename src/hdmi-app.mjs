@@ -1,6 +1,7 @@
 import { loadHdmiPairs, readHdmiLayout } from './hdmi-layout.mjs'
 import { exportHdmiSpice, simulateHdmi } from './hdmi-channel.mjs'
-import { layerName } from './impedance.mjs'
+import { layerName } from './microstrip.mjs'
+import { commonRefreshRates, resolutions, resolveHdmiMode, tmdsUnavailable } from './hdmi-mode.mjs'
 import { explainWithFallback, getModelConfig, usesApiKey } from './ai-models.mjs'
 
 const get = id => document.getElementById(id)
@@ -10,6 +11,14 @@ const chart = get('chart')
 const kind = get('chart-kind')
 const reload = get('reload')
 const fieldset = get('pair-fields')
+const resolution = get('resolution')
+const refreshRate = get('refresh-rate')
+const customRefresh = get('custom-refresh')
+const pixelClock = get('pixel-clock')
+const colorFormat = get('color-format')
+const colorDepth = get('color-depth')
+const modeInfo = get('mode-info')
+let mode
 let snapshot
 let active
 let remoteReview
@@ -25,18 +34,47 @@ function message(text, error = false) {
   get('status').dataset.error = String(error)
 }
 
-function busy(value) {
+function setBusy(value) {
   reload.disabled = value
   fieldset.disabled = value || !snapshot?.pairs.length
 }
 
-async function refresh() {
-  report.hidden = true
-  get('port-report').hidden = true
+const frequencyText = mhz => mhz >= 1000 ? `${Number((mhz / 1000).toFixed(3))} GHz` : `${Number(mhz.toFixed(3))} MHz`
+
+function updateMode() {
+  const custom = refreshRate.value === 'custom'
+  get('custom-refresh-field').hidden = !custom
+  customRefresh.disabled = !custom
+  try {
+    mode = resolveHdmiMode({ resolution: resolution.value, color: colorFormat.value, depth: Number(colorDepth.value),
+      refreshHz: custom ? customRefresh.valueAsNumber : Number(refreshRate.value),
+      pixelClockMHz: pixelClock.value === '' && !pixelClock.validity.badInput ? undefined : pixelClock.valueAsNumber })
+    const source = { cta: 'CTA 标称时序', rb2: 'CVT-RBv2 估算', edid: '手填像素时钟' }[mode.timingSource]
+    const link = mode.link === 'tmds-scdc' ? 'TMDS 高速模式 · 两端需支持 SCDC 和扰码' :
+      mode.supported ? 'TMDS' : tmdsUnavailable
+    const caveat = mode.color === 'y420' ? ' · 两端及 EDID 需支持 4:2:0' : ''
+    modeInfo.textContent = `${source} · 像素时钟 ${frequencyText(mode.pixelClockMHz)} · ` +
+      `TMDS 所需速率 ${Number(mode.requiredTmdsLaneGbps.toFixed(4))} Gb/s/通道 · ${link}${caveat}`
+    modeInfo.dataset.error = String(!mode.supported)
+  } catch (error) {
+    mode = undefined
+    modeInfo.textContent = String(error?.message || error)
+    modeInfo.dataset.error = 'true'
+  }
+  get('pair-analysis').disabled = get('port-analysis').disabled = !mode?.supported
+}
+
+function invalidateReport() {
   active = undefined
   clearRemoteReview()
+  report.hidden = true
+  get('port-report').hidden = true
+}
+
+async function refresh() {
+  invalidateReport()
   snapshot = undefined
-  busy(true)
+  setBusy(true)
   message('正在读取 PCB 网络与选中走线…')
   try {
     if (typeof eda === 'undefined') throw new Error('请在嘉立创 EDA 专业版 PCB 编辑页中打开。')
@@ -46,7 +84,8 @@ async function refresh() {
       new Option(`${pair.connector} · ${pair.lane} · ${pair.p} / ${pair.n}`, String(index))))
     if (snapshot.selected) {
       selector.value = String(snapshot.pairs.indexOf(snapshot.selected))
-      await solvePair(snapshot.selected)
+      if (mode?.supported) await solvePair(snapshot.selected)
+      else message('已定位差分对。' + (mode ? tmdsUnavailable : '请核对档位设置。'))
     } else {
       message(snapshot.pairs.length ? '选择一组差分对，或先在 PCB 画布选中同一对的走线。' :
         '没有从 PCB 网表找到可识别的 HDMI Type A 差分对。', !snapshot.pairs.length)
@@ -54,39 +93,38 @@ async function refresh() {
   } catch (error) {
     message(String(error?.message || error), true)
   } finally {
-    busy(false)
+    setBusy(false)
   }
 }
 
 async function solvePair(pair) {
-  active = undefined
-  clearRemoteReview()
-  report.hidden = true
-  get('port-report').hidden = true
-  busy(true)
+  const selectedMode = mode
+  if (!selectedMode?.supported) return
+  invalidateReport()
+  setBusy(true)
   message('正在读取整条通道与参考铜皮…')
   try {
     const layout = await readHdmiLayout(eda, snapshot, pair)
     message('正在计算差分通道…')
     // Let the editor paint the progress line before the local numerical work starts.
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
-    const result = simulateHdmi(layout, pair.lane)
+    const result = simulateHdmi(layout, pair.lane, selectedMode)
     active = { pair, layout, result }
     render()
     message('已完成板内通道估算。')
   } catch (error) {
     message(String(error?.message || error), true)
   } finally {
-    busy(false)
+    setBusy(false)
   }
 }
 
 async function solvePort(pair) {
-  clearRemoteReview()
+  const selectedMode = mode
+  if (!selectedMode?.supported) return
+  invalidateReport()
   const candidates = snapshot.pairs.filter(item => item.connector === pair.connector)
-  report.hidden = true
-  get('port-report').hidden = true
-  busy(true)
+  setBusy(true)
   try {
     const results = []
     for (const lane of ['CLK', 'D0', 'D1', 'D2']) {
@@ -99,7 +137,7 @@ async function solvePort(pair) {
       try {
         const layout = await readHdmiLayout(eda, snapshot, selected)
         await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
-        const result = simulateHdmi(layout, lane)
+        const result = simulateHdmi(layout, lane, selectedMode)
         results.push({ lane, decision: result.decision, verdict: result.verdict })
       } catch (error) {
         results.push({ lane, decision: 'unknown', verdict: String(error?.message || error) })
@@ -108,6 +146,7 @@ async function solvePort(pair) {
     const outcome = results.some(item => item.decision === 'fails') ? '预计不能用' :
       results.every(item => item.decision === 'works') ? '预计能用' : '数据不足，无法判断能否使用'
     get('port-verdict').textContent = `${pair.connector} · ${outcome}`
+    get('port-mode').textContent = `${selectedMode.label} · 板内通道初筛 · 未实测`
     get('port-results').replaceChildren(...results.map(({ lane, verdict }) => {
       const item = document.createElement('li')
       item.textContent = `${lane} · ${verdict}`
@@ -116,24 +155,26 @@ async function solvePort(pair) {
     get('port-report').hidden = false
     message('已完成整个 HDMI 口的板内初筛。')
   } finally {
-    busy(false)
+    setBusy(false)
   }
 }
 
 function render() {
   const { layout, pair, result } = active
+  const selectedMode = result.mode
   const values = [result.cases.typical, result.cases.stress]
-  get('verdict').textContent = `${result.verdict} · 1080p60 8-bit`
+  get('verdict').textContent = `${result.verdict} · ${selectedMode.label}`
   get('action-result').textContent = ''
   get('summary').textContent = `${layout.source} → ${layout.connector} · ${pair.lane} · ${values[0].length.toFixed(2)} mm · ${layout.vias.length} 次换层/线 · 未实测`
-  const rows = [
-    ['742.5 MHz 插入损耗', item => `${item.loss.toFixed(2)} dB`],
-    ['742.5 MHz 反射 Sdd11', item => `${item.s11.toFixed(1)} dB`],
-    ['3 GHz 插入损耗', item => `${item.loss3.toFixed(2)} dB`],
+  const rows = pair.lane === 'CLK' ? [
+    [`${frequencyText(selectedMode.clockMHz)} 时钟插入损耗`, item => `${item.clockLoss.toFixed(2)} dB`],
+  ] : [
+    [`${frequencyText(selectedMode.nyquistMHz)} 插入损耗`, item => `${item.loss.toFixed(2)} dB`],
+    [`${frequencyText(selectedMode.nyquistMHz)} 反射 Sdd11`, item => `${item.s11.toFixed(1)} dB`],
+    [`${frequencyText(result.upperLossMHz)} 插入损耗`, item => `${item.upperLoss.toFixed(2)} dB`],
+    ['模拟眼高', item => `${(item.eye.height * 100).toFixed(0)}%`],
+    ['眼宽（半理想摆幅）', item => `${item.eye.width.toFixed(2)} UI`],
   ]
-  if (pair.lane !== 'CLK') rows.push(['模拟眼高', item => `${(item.eye.height * 100).toFixed(0)}%`],
-    ['眼宽（半理想摆幅）', item => `${item.eye.width.toFixed(2)} UI`])
-  else rows.unshift(['148.5 MHz 时钟插入损耗', item => `${item.clockLoss.toFixed(2)} dB`])
   get('metrics').replaceChildren(...rows.map(([title, read]) => {
     const tr = document.createElement('tr')
     for (const text of [title, ...values.map(read)]) tr.insertCell().textContent = text
@@ -141,7 +182,9 @@ function render() {
   }))
   const benchmark = values[0].order.some(line => line.benchmark)
   get('limitations').textContent = `分段传输线及过孔等效电路。${benchmark ? '匹配的截面使用已有二维场解校准。' : ''}` +
-    '100 Ω 端口，PRBS15 及 200/300 ps 模拟边沿。数据通道初筛门限为眼高 ≥70%、眼宽 ≥0.55 UI、742.5 MHz 损耗 ≤3 dB。时钟门限为 148.5 MHz 损耗 ≤3 dB。收发器、线缆及串扰仍影响实机表现。'
+    `100 Ω 端口，PRBS15 及 ${values.map(item => item.risePs.toFixed(0)).join('/')} ps 假设边沿。` +
+    `数据门限为眼高 ≥70%、眼宽 ≥0.55 UI、${frequencyText(selectedMode.nyquistMHz)} 损耗 ≤3 dB。` +
+    `时钟门限为 ${frequencyText(selectedMode.clockMHz)} 损耗 ≤3 dB。收发器、线缆及串扰仍影响实机表现。`
   const parts = result.summary.map(span => `${layerName(span.layer)} ${span.length.toFixed(2)} mm · ${span.reference} ` +
     `· 地铜覆盖 ${span.length ? (100 * span.ground / span.length).toFixed(1) : '0'}%${span.nets.length ? ` · ${span.nets.join(' / ')}` : ''}`)
   if (layout.vias.length) parts.push('最近地过孔距离 ' + layout.vias.map(via => via.returnDistance === null ? '未读到' :
@@ -162,7 +205,7 @@ function render() {
 
 function renderChart() {
   if (!active || report.hidden) return
-  const { cases } = active.result
+  const { cases, mode: selectedMode, sweepMaxMHz } = active.result
   const declarations = getComputedStyle(document.documentElement)
   const color = name => declarations.getPropertyValue(name).trim()
   const w = Math.round(chart.clientWidth), h = chart.clientHeight
@@ -206,7 +249,7 @@ function renderChart() {
   if (kind.value === 'eye') {
     const y = axes(-1.2, 1.2, [-1, -0.5, 0, 0.5, 1], '横轴 · 2 UI')
     for (const trace of cases.stress.eye.traces) line(trace.map((value, i) => [i / (trace.length - 1), value]), y, '#3784d9', 0.18)
-    note = '较保守参数，1.485 Gb/s。纵轴为归一化差分摆幅。'
+    note = `较保守参数，${Number(selectedMode.requiredTmdsLaneGbps.toFixed(4))} Gb/s/通道。纵轴为归一化差分摆幅。`
   } else if (kind.value === 'z') {
     const order = cases.typical.order.filter(item => item.ohms !== undefined)
     const max = Math.max(150, Math.ceil(Math.max(...order.map(item => item.ohms)) / 50) * 50)
@@ -217,8 +260,9 @@ function renderChart() {
     note = sorted.length ? `最长均匀段约 ${sorted[0].ohms.toFixed(1)} Ω。100 Ω 为参考；断开的部分缺少连续地铜截面。` : '没有可估算的连续地铜截面。'
   } else {
     const reflection = kind.value === 's11'
-    const y = reflection ? axes(-60, 0, [-60, -45, -30, -15, 0], '横轴 · 10 MHz – 6 GHz（对数）') :
-      axes(-12, 0, [-12, -9, -6, -3, 0], '横轴 · 10 MHz – 6 GHz（对数）')
+    const axisLabel = `横轴 · 10 MHz – ${frequencyText(sweepMaxMHz)}（对数）`
+    const y = reflection ? axes(-60, 0, [-60, -45, -30, -15, 0], axisLabel) :
+      axes(-12, 0, [-12, -9, -6, -3, 0], axisLabel)
     for (const [result, stroke] of [[cases.typical, '#3784d9'], [cases.stress, '#bf6e31']]) {
       line(result.sweep.map((sample, i) => [i / (result.sweep.length - 1), Math.max(reflection ? -60 : -12, sample[kind.value])]), y, stroke)
     }
@@ -231,10 +275,25 @@ function renderChart() {
 
 reload.addEventListener('click', refresh)
 selector.addEventListener('change', () => {
-  clearRemoteReview()
-  report.hidden = true
+  invalidateReport()
   if (selector.value && !fieldset.disabled) void solvePair(snapshot.pairs[Number(selector.value)])
 })
+
+function modeChanged(event) {
+  if (event.target === resolution || event.target === refreshRate || event.target === customRefresh) pixelClock.value = ''
+  invalidateReport()
+  updateMode()
+  message(mode?.supported ? '档位已更新，请运行仿真。' : modeInfo.textContent, !mode?.supported)
+}
+
+for (const input of [resolution, refreshRate, colorFormat, colorDepth]) input.addEventListener('change', modeChanged)
+for (const input of [customRefresh, pixelClock]) input.addEventListener('input', modeChanged)
+resolution.replaceChildren(...Object.entries(resolutions).map(([id, preset]) => new Option(preset.label, id)))
+resolution.value = '1080p'
+refreshRate.replaceChildren(...commonRefreshRates.map(rate => new Option(`${rate} Hz`, String(rate))), new Option('自定义', 'custom'))
+refreshRate.value = '60'
+updateMode()
+
 get('pair-form').addEventListener('submit', event => {
   event.preventDefault()
   if (selector.value && !fieldset.disabled) void solvePair(snapshot.pairs[Number(selector.value)])
@@ -252,10 +311,11 @@ async function review(shown, config, apiKey) {
   try {
     const { result, pair } = shown
     const data = Object.fromEntries(Object.entries(result.cases).map(([name, channel]) => [name, {
-      lengthMm: channel.length, loss742MHzDb: channel.loss, loss3GHzDb: channel.loss3,
+      lengthMm: channel.length, nyquistLossDb: channel.loss, upperLossDb: channel.upperLoss, clockLossDb: channel.clockLoss,
       eyeHeight: channel.eye?.height, eyeWidthUI: channel.eye?.width,
     }]))
-    const answer = await explainWithFallback(eda, config, { decision: result.verdict, mode: '1080p60 8-bit PCB-only', lane: pair.lane, data }, apiKey)
+    const answer = await explainWithFallback(eda, config, { decision: result.verdict, mode: result.mode,
+      scope: 'PCB-only', upperLossMHz: result.upperLossMHz, lane: pair.lane, data }, apiKey)
     if (active === shown) output.textContent = `${answer.model} · ${answer.text}`
   } catch (error) {
     if (active === shown) output.textContent = String(error?.message || error)
@@ -301,8 +361,10 @@ get('remote-review').addEventListener('submit', event => {
 get('spice-export').addEventListener('click', async () => {
   if (!active) return
   try {
-    const netlist = exportHdmiSpice(active.layout)
-    const saved = await eda.sys_FileSystem.saveFile(new Blob([netlist], { type: 'text/plain' }), `hdmi-${active.pair.lane}.cir`)
+    const selectedMode = active.result.mode
+    const netlist = exportHdmiSpice(active.layout, selectedMode)
+    const name = `hdmi-${selectedMode.width}x${selectedMode.height}-${selectedMode.refreshHz}hz-${active.pair.lane}.cir`
+    const saved = await eda.sys_FileSystem.saveFile(new Blob([netlist], { type: 'text/plain' }), name)
     get('action-result').textContent = saved === false ? '未保存网表。' : '已提交 SPICE 网表。用于无损扫频复核。'
   } catch (error) {
     get('action-result').textContent = String(error?.message || error)
