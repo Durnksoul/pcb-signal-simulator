@@ -12,6 +12,9 @@ export const usesApiKey = provider => providers[provider]?.remote === true
 const localProviders = ['lmstudio', 'ollama']
 const isLocal = provider => localProviders.includes(provider)
 const localOllamaTag = name => typeof name === 'string' && !/(?:^|[/:._-])cloud(?:$|[/:._-])/i.test(name)
+const isTextModel = (name, type) => typeof name === 'string' && name.trim() &&
+  !/^(?:embed|embedding|rerank|reranker)$/i.test(type ?? '') &&
+  !/(?:^|[/:._-])(?:embed|embedding|rerank|reranker)(?:$|[/:._-])/i.test(name)
 
 function normalize(config) {
   if (config?.provider === 'off') return { provider: 'off', base: '', model: '' }
@@ -61,6 +64,7 @@ export async function saveModelConfig(api, config) {
   const selected = normalize(config)
   const explicit = Object.hasOwn(providers, selected.provider)
   if (explicit && !selected.model) throw new Error('请选择或填写模型 ID。')
+  if (explicit && !isTextModel(selected.model)) throw new Error('请选择能生成文本的对话模型。')
   if (selected.provider === 'ollama' && !localOllamaTag(selected.model)) {
     throw new Error('请选择已下载到本机的 Ollama 模型。')
   }
@@ -116,8 +120,9 @@ export async function listModels(api, config, apiKey) {
   for (let i = 0; i < 10; i++) {
     const result = await request(api, selected, url + query, apiKey)
     const names = selected.provider === 'ollama' ? result.models?.filter(row =>
-      !row.remote_host && !row.remote_model && localOllamaTag(row.name || row.model)).map(row => row.name || row.model) :
-      result.data?.map(row => row.id)
+      !row.remote_host && !row.remote_model && localOllamaTag(row.name || row.model) &&
+      isTextModel(row.name || row.model, row.type)).map(row => row.name || row.model) :
+      result.data?.filter(row => isTextModel(row.id, row.type)).map(row => row.id)
     if (!Array.isArray(names)) throw new Error('模型服务返回了未知的模型列表格式，可以手填模型 ID。')
     models.push(...names.filter(name => typeof name === 'string' && name.trim()))
     if (selected.provider !== 'claude' || !result.has_more || typeof result.last_id !== 'string' || cursors.has(result.last_id)) break
@@ -127,40 +132,41 @@ export async function listModels(api, config, apiKey) {
   return [...new Set(models)].sort()
 }
 
-export async function explainResult(api, config, report, apiKey) {
+async function askModel(api, config, system, input, apiKey, maxTokens) {
   const selected = normalize(config)
   if (!Object.hasOwn(providers, selected.provider) || !selected.model) throw new Error('请先在「AI 模型」菜单选择并保存模型。')
+  if (!isTextModel(selected.model)) throw new Error('请选择能生成文本的对话模型。')
   if (selected.provider === 'ollama' && !localOllamaTag(selected.model)) throw new Error('请选择已下载到本机的 Ollama 模型。')
-  const system = '你是 PCB 信号完整性结果解读助手。解释给定的板内仿真数值，保持工程筛查结论并明确适用范围。用简短中文回答，避免推测未提供的数据。'
-  const input = JSON.stringify(report)
   const messages = [{ role: 'system', content: system }, { role: 'user', content: input }]
   const common = { model: selected.model, stream: false }
   const path = providers[selected.provider].chat
   let content
   if (selected.provider === 'claude') {
-    const data = await request(api, selected, path, apiKey, { ...common, system, messages: messages.slice(1), max_tokens: 1200 })
+    const data = await request(api, selected, path, apiKey, { ...common, system, messages: messages.slice(1), max_tokens: maxTokens })
     content = data.content?.filter(block => block.type === 'text').map(block => block.text).join('\n')
   } else if (selected.provider === 'responses') {
-    const data = await request(api, selected, path, apiKey, { ...common, instructions: system, input, store: false, max_output_tokens: 1500 })
+    const data = await request(api, selected, path, apiKey, { ...common, instructions: system, input, store: false, max_output_tokens: maxTokens })
     content = data.output_text || data.output?.flatMap(item => item.content || [])
       .filter(block => block.type === 'output_text').map(block => block.text).join('\n')
   } else if (selected.provider === 'ollama') {
-    const data = await request(api, selected, path, apiKey, { ...common, messages, options: { temperature: 0.2, num_predict: 500 } })
+    const data = await request(api, selected, path, apiKey, { ...common, messages, options: { temperature: 0.2, num_predict: maxTokens } })
     content = data.message?.content
   } else {
-    const limit = new URL(selected.base).hostname === 'api.openai.com' ? { max_completion_tokens: 1500, store: false } : { max_tokens: 1000 }
+    const limit = new URL(selected.base).hostname === 'api.openai.com' ?
+      { max_completion_tokens: maxTokens, store: false } : { max_tokens: maxTokens }
     const data = await request(api, selected, path, apiKey, { ...common, messages, ...limit })
     content = data.choices?.[0]?.message?.content
   }
-  if (typeof content !== 'string' || !content.trim()) throw new Error('所选模型没有返回可显示的解读。')
-  return content.trim().slice(0, 3000)
+  if (typeof content !== 'string' || !content.trim()) throw new Error('所选模型没有返回有效文本。')
+  return content.trim()
 }
 
-export async function explainWithFallback(api, config, report, apiKey) {
+async function useSelectedModel(api, config, apiKey, perform) {
   const choice = normalize(config)
-  if (choice.provider === 'off') throw new Error('AI 解读已关闭。请在「AI 模型」菜单启用。')
+  if (choice.provider === 'off') throw new Error('AI 已关闭。请在「AI 模型」菜单启用。')
+  const run = async selected => ({ model: selected.model, provider: selected.provider, text: await perform(selected) })
   if (isLocal(choice.provider) || (usesApiKey(choice.provider) && String(apiKey || '').trim())) {
-    return { model: choice.model, provider: choice.provider, text: await explainResult(api, choice, report, apiKey) }
+    return run(choice)
   }
   const { profiles, lastLocal } = await getModelProfiles(api)
   const order = [...new Set([lastLocal, ...localProviders])].filter(isLocal)
@@ -175,7 +181,20 @@ export async function explainWithFallback(api, config, report, apiKey) {
       // One unavailable loopback service does not prevent using the other one.
       continue
     }
-    if (model) return { model, provider, text: await explainResult(api, { ...local, model }, report) }
+    if (model) return run({ ...local, model })
   }
-  throw new Error('未找到可用的本机 AI 模型。请启动 LM Studio 或 Ollama 并准备本机模型。')
+  throw new Error('未找到可用的本机对话模型。请在 LM Studio 或 Ollama 准备可生成文本的模型并启动本机服务。也可手动添加信号。')
+}
+
+export async function explainResult(api, config, report, apiKey) {
+  const system = '你是 PCB 信号完整性结果解读助手。解释给定的板内仿真数值，保持工程筛查结论并明确适用范围。用简短中文回答，避免推测未提供的数据。'
+  return (await askModel(api, config, system, JSON.stringify(report), apiKey, 1500)).slice(0, 3000)
+}
+
+export function explainWithFallback(api, config, report, apiKey) {
+  return useSelectedModel(api, config, apiKey, selected => explainResult(api, selected, report, apiKey))
+}
+
+export function identifyWithFallback(api, config, system, input, apiKey) {
+  return useSelectedModel(api, config, apiKey, selected => askModel(api, selected, system, input, apiKey, 6000))
 }

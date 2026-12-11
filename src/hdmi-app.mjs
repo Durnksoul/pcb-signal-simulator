@@ -1,15 +1,14 @@
-import { loadHdmiPairs, readHdmiLayout } from './hdmi-layout.mjs'
+import { readBoardGeometry, readHdmiLayout } from './hdmi-layout.mjs'
 import { exportHdmiSpice, simulateHdmi } from './hdmi-channel.mjs'
 import { layerName } from './microstrip.mjs'
-import { commonRefreshRates, resolutions, resolveHdmiMode, tmdsUnavailable } from './hdmi-mode.mjs'
+import { commonRefreshRates, hdmiComparisonModes, hdmiPortDecision, resolutions, resolveHdmiMode, tmdsUnavailable } from './hdmi-mode.mjs'
+import { signalVerdicts } from './signal-channel.mjs'
 import { explainWithFallback, getModelConfig, usesApiKey } from './ai-models.mjs'
 
-const get = id => document.getElementById(id)
-const selector = get('pair')
+const get = id => document.getElementById('hdmi-' + id)
 const report = get('report')
 const chart = get('chart')
 const kind = get('chart-kind')
-const reload = get('reload')
 const fieldset = get('pair-fields')
 const resolution = get('resolution')
 const refreshRate = get('refresh-rate')
@@ -20,6 +19,8 @@ const colorDepth = get('color-depth')
 const modeInfo = get('mode-info')
 let mode
 let snapshot
+let chosenPair
+let onBusyChange
 let active
 let remoteReview
 
@@ -35,8 +36,8 @@ function message(text, error = false) {
 }
 
 function setBusy(value) {
-  reload.disabled = value
-  fieldset.disabled = value || !snapshot?.pairs.length
+  fieldset.disabled = value || !chosenPair
+  onBusyChange?.(value)
 }
 
 const frequencyText = mhz => mhz >= 1000 ? `${Number((mhz / 1000).toFixed(3))} GHz` : `${Number(mhz.toFixed(3))} MHz`
@@ -51,7 +52,7 @@ function updateMode() {
       pixelClockMHz: pixelClock.value === '' && !pixelClock.validity.badInput ? undefined : pixelClock.valueAsNumber })
     const source = { cta: 'CTA 标称时序', rb2: 'CVT-RBv2 估算', edid: '手填像素时钟' }[mode.timingSource]
     const link = mode.link === 'tmds-scdc' ? 'TMDS 高速模式 · 两端需支持 SCDC 和扰码' :
-      mode.supported ? 'TMDS' : tmdsUnavailable
+      mode.supported ? 'TMDS' : '数据不足，无法判断能否使用。' + tmdsUnavailable
     const caveat = mode.color === 'y420' ? ' · 两端及 EDID 需支持 4:2:0' : ''
     modeInfo.textContent = `${source} · 像素时钟 ${frequencyText(mode.pixelClockMHz)} · ` +
       `TMDS 所需速率 ${Number(mode.requiredTmdsLaneGbps.toFixed(4))} Gb/s/通道 · ${link}${caveat}`
@@ -69,32 +70,16 @@ function invalidateReport() {
   clearRemoteReview()
   report.hidden = true
   get('port-report').hidden = true
+  get('comparison').hidden = true
 }
 
-async function refresh() {
+export function setHdmiSelection(boardSnapshot, pair, onBusy) {
   invalidateReport()
-  snapshot = undefined
-  setBusy(true)
-  message('正在读取 PCB 网络与选中走线…')
-  try {
-    if (typeof eda === 'undefined') throw new Error('请在嘉立创 EDA 专业版 PCB 编辑页中打开。')
-    snapshot = await loadHdmiPairs(eda)
-    get('board').textContent = snapshot.board.name || '当前 PCB'
-    selector.replaceChildren(new Option('选择 HDMI 差分对', ''), ...snapshot.pairs.map((pair, index) =>
-      new Option(`${pair.connector} · ${pair.lane} · ${pair.p} / ${pair.n}`, String(index))))
-    if (snapshot.selected) {
-      selector.value = String(snapshot.pairs.indexOf(snapshot.selected))
-      if (mode?.supported) await solvePair(snapshot.selected)
-      else message('已定位差分对。' + (mode ? tmdsUnavailable : '请核对档位设置。'))
-    } else {
-      message(snapshot.pairs.length ? '选择一组差分对，或先在 PCB 画布选中同一对的走线。' :
-        '没有从 PCB 网表找到可识别的 HDMI Type A 差分对。', !snapshot.pairs.length)
-    }
-  } catch (error) {
-    message(String(error?.message || error), true)
-  } finally {
-    setBusy(false)
-  }
+  snapshot = boardSnapshot
+  chosenPair = pair
+  onBusyChange = onBusy
+  fieldset.disabled = !pair
+  message('')
 }
 
 async function solvePair(pair) {
@@ -113,7 +98,7 @@ async function solvePair(pair) {
     render()
     message('已完成板内通道估算。')
   } catch (error) {
-    message(String(error?.message || error), true)
+    message('数据不足，无法判断能否使用。' + String(error?.message || error), true)
   } finally {
     setBusy(false)
   }
@@ -137,14 +122,13 @@ async function solvePort(pair) {
       try {
         const layout = await readHdmiLayout(eda, snapshot, selected)
         await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
-        const result = simulateHdmi(layout, lane, selectedMode)
-        results.push({ lane, decision: result.decision, verdict: result.verdict })
+        const result = simulateHdmi(layout, lane, selectedMode, false)
+        results.push({ lane, decision: result.decision, verdict: [result.verdict, ...result.limits, ...result.conditions].join(' · ') })
       } catch (error) {
         results.push({ lane, decision: 'unknown', verdict: String(error?.message || error) })
       }
     }
-    const outcome = results.some(item => item.decision === 'fails') ? '预计不能用' :
-      results.every(item => item.decision === 'works') ? '预计能用' : '数据不足，无法判断能否使用'
+    const outcome = signalVerdicts[hdmiPortDecision(results)]
     get('port-verdict').textContent = `${pair.connector} · ${outcome}`
     get('port-mode').textContent = `${selectedMode.label} · 板内通道初筛 · 未实测`
     get('port-results').replaceChildren(...results.map(({ lane, verdict }) => {
@@ -157,6 +141,55 @@ async function solvePort(pair) {
   } finally {
     setBusy(false)
   }
+}
+
+async function comparePortModes() {
+  const pair = chosenPair
+  if (!pair) return
+  invalidateReport()
+  setBusy(true)
+  const rows = get('comparison-rows')
+  rows.replaceChildren()
+  try {
+    const presets = hdmiComparisonModes({ color: colorFormat.value, depth: Number(colorDepth.value) })
+    if (mode && !presets.some(item => item.label === mode.label && item.pixelClockMHz === mode.pixelClockMHz)) presets.push(mode)
+    const geometry = readBoardGeometry(eda)
+    const candidates = snapshot.pairs.filter(item => item.connector === pair.connector)
+    const inputs = await Promise.all(['CLK', 'D0', 'D1', 'D2'].map(async lane => {
+      try {
+        const selected = candidates.find(item => item.lane === lane)
+        if (!selected) throw new Error('未识别到差分对。')
+        return { lane, layout: await readHdmiLayout(eda, snapshot, selected, geometry) }
+      } catch (error) { return { lane, detail: String(error?.message || error) } }
+    }))
+    await geometry
+    get('comparison').hidden = false
+    for (const timing of presets) {
+      message('正在计算 ' + timing.label + '…')
+      await new Promise(resolve => setTimeout(resolve, 0))
+      const row = rows.insertRow()
+      row.insertCell().textContent = timing.label
+      if (!timing.supported) {
+        row.insertCell().textContent = 'TMDS 预计不能用'
+        row.insertCell().textContent = tmdsUnavailable
+        continue
+      }
+      const channels = inputs.map(({ lane, layout, detail }) => {
+        try {
+          if (!layout) throw new Error(detail)
+          return { lane, ...simulateHdmi(layout, lane, timing, false) }
+        } catch (error) { return { lane, decision: 'unknown', limits: [String(error?.message || error)], conditions: [] } }
+      })
+      row.insertCell().textContent = signalVerdicts[hdmiPortDecision(channels)]
+      const conditions = [...new Set(channels.flatMap(item => item.conditions))]
+      const details = channels.flatMap(item => item.decision === 'works' || item.decision === 'conditional' ? [] :
+        [`${item.lane} ${item.decision === 'fails' ? '低于初筛门限' : item.limits.join(' ')}`])
+      row.insertCell().textContent = [...details, ...conditions].join(' · ') || '三条数据线及一条时钟均达到板内初筛门限。'
+    }
+    message('已完成整个 HDMI 口的常用档位初筛。')
+  } catch (error) {
+    message(String(error?.message || error), true)
+  } finally { setBusy(false) }
 }
 
 function render() {
@@ -189,7 +222,13 @@ function render() {
     `· 地铜覆盖 ${span.length ? (100 * span.ground / span.length).toFixed(1) : '0'}%${span.nets.length ? ` · ${span.nets.join(' / ')}` : ''}`)
   if (layout.vias.length) parts.push('最近地过孔距离 ' + layout.vias.map(via => via.returnDistance === null ? '未读到' :
     `${via.returnDistance.toFixed(2)} mm`).join(' / '))
-  if (layout.esdAt !== null) parts.push(`ESD5344D 电容模型 · 距源端 ${layout.esdAt.toFixed(2)} mm`)
+  parts.push(`主线回流开口 ${result.coverage.openingMm.toFixed(2)} mm · 支线回流开口 ${result.coverage.branchOpeningMm.toFixed(2)} mm`)
+  for (const load of result.loading) {
+    parts.push(`${load.ref ? load.ref + ' ' : ''}${load.model} · 距源端 ${load.at.toFixed(2)} mm` +
+      `${load.lengthMm ? ' · 支线 ' + load.lengthMm.toFixed(3) + ' mm' : ''}` +
+      `${load.capacitancePf ? ' · 典型等效 ' + load.capacitancePf.toFixed(2) + ' pF' : ''}`)
+  }
+  parts.push(...result.limits, ...result.conditions)
   get('coverage').replaceChildren(...parts.map(text => {
     const li = document.createElement('li')
     li.textContent = text
@@ -273,12 +312,6 @@ function renderChart() {
   get('chart-note').textContent = note
 }
 
-reload.addEventListener('click', refresh)
-selector.addEventListener('change', () => {
-  invalidateReport()
-  if (selector.value && !fieldset.disabled) void solvePair(snapshot.pairs[Number(selector.value)])
-})
-
 function modeChanged(event) {
   if (event.target === resolution || event.target === refreshRate || event.target === customRefresh) pixelClock.value = ''
   invalidateReport()
@@ -296,11 +329,14 @@ updateMode()
 
 get('pair-form').addEventListener('submit', event => {
   event.preventDefault()
-  if (selector.value && !fieldset.disabled) void solvePair(snapshot.pairs[Number(selector.value)])
+  if (chosenPair && !fieldset.disabled) void solvePair(chosenPair)
 })
 get('port-analysis').addEventListener('click', () => {
-  if (selector.value && !fieldset.disabled) void solvePort(snapshot.pairs[Number(selector.value)])
+  if (chosenPair && !fieldset.disabled) void solvePort(chosenPair)
   else message('请先选择一个差分对，确定要判断的 HDMI 口。', true)
+})
+get('compare-modes').addEventListener('click', () => {
+  if (!fieldset.disabled) void comparePortModes()
 })
 
 async function review(shown, config, apiKey) {
@@ -372,4 +408,3 @@ get('spice-export').addEventListener('click', async () => {
 })
 kind.addEventListener('change', renderChart)
 window.addEventListener('resize', renderChart)
-void refresh()

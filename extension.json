@@ -2,12 +2,12 @@
   "name": "pcb-differential-assistant",
   "uuid": "4e795ff631e04cc2b7ea8e84c1fd8e6f",
   "displayName": "PCB信号仿真",
-  "description": "按分辨率和刷新率估算 HDMI 板内通道阻抗、损耗和眼图",
-  "version": "0.4.0",
+  "description": "AI 识别 PCB 高速信号，统一分档初筛 HDMI、USB、MIPI、LVDS、DP、PCIe、SATA 和以太网",
+  "version": "0.7.0",
   "publisher": "soul",
   "engines": { "eda": ">=4.1.105 <5.0.0" },
   "categories": "PCB",
-  "keywords": ["PCB", "HDMI", "仿真", "信号完整性"],
+  "keywords": ["PCB", "HDMI", "USB", "MIPI", "Ethernet", "仿真", "信号完整性"],
   "images": {},
   "dependentExtensions": {},
   "activationEvents": {},
@@ -17,9 +17,9 @@
       "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-menu",
       "title": "PCB信号仿真",
       "menuItems": [{
-        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-hdmi",
-        "title": "HDMI 初筛",
-        "registerFn": "openHdmi"
+        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-signals",
+        "title": "高速信号初筛",
+        "registerFn": "openSignals"
       }, {
         "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-ai",
         "title": "AI 模型",

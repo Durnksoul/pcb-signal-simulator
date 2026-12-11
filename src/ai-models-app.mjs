@@ -22,7 +22,7 @@ function updateControls() {
   apiKey.disabled = !remote
   base.placeholder = defaultBase(provider.value)
   get('api-note').textContent = remote ?
-    '可用服务商的 HTTPS 地址或兼容网关。密钥只用于当次请求，留空解读时使用本机 AI。' :
+    '可用服务商的 HTTPS 地址或兼容网关。密钥只用于当次识别或解读，留空使用本机 AI。' :
     '自动模式优先使用此前保存的本机模型，也会查找本机运行的 LM Studio 和 Ollama。';
 }
 
@@ -60,7 +60,7 @@ get('model-form').addEventListener('submit', async event => {
     const config = await saveModelConfig(eda, current())
     if (config.model) profiles[config.provider] = config
     apiKey.value = ''
-    message(config.provider === 'off' ? '已关闭 AI 解读。' : config.provider === 'auto' ? '已启用本机 AI 自动选择。' : `已选择 ${config.model}。`)
+    message(config.provider === 'off' ? '已关闭 AI 识别和解读。' : config.provider === 'auto' ? '已启用本机 AI 自动选择。' : `已选择 ${config.model}。`)
   } catch (error) {
     message(String(error?.message || error), true)
   } finally {

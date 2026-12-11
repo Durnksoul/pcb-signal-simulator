@@ -1,85 +1,76 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HDMI 初筛</title>
-  <link rel="stylesheet" href="/iframe/style.css">
-  <script defer src="/iframe/hdmi.js"></script>
-</head>
-<body class="impedance hdmi">
-  <header class="toolbar">
-    <div><h1>HDMI 初筛</h1><div id="board"></div></div>
-    <button id="reload" type="button">读取 PCB 选中走线</button>
-  </header>
-  <main>
-    <div id="status" role="status" aria-live="polite"></div>
-    <form id="pair-form" class="impedance-card">
-      <fieldset id="pair-fields" disabled>
+<section id="hdmi-panel" hidden>
+    <div id="hdmi-status" role="status" aria-live="polite"></div>
+    <form id="hdmi-pair-form" class="impedance-card">
+      <fieldset id="hdmi-pair-fields" disabled>
         <div class="field-grid">
-          <label>分辨率<select id="resolution"></select></label>
-          <label>刷新率<select id="refresh-rate"></select></label>
-          <label id="custom-refresh-field" hidden>自定义刷新率（Hz）<input id="custom-refresh" type="number" min="20" max="1000" step="any" value="60"></label>
-          <label>颜色格式<select id="color-format"><option value="rgb">RGB / 4:4:4</option><option value="y420">YCbCr 4:2:0</option></select></label>
-          <label>色深<select id="color-depth"><option value="8">8-bit</option><option value="10">10-bit</option><option value="12">12-bit</option></select></label>
+          <label>分辨率<select id="hdmi-resolution"></select></label>
+          <label>刷新率<select id="hdmi-refresh-rate"></select></label>
+          <label id="hdmi-custom-refresh-field" hidden>自定义刷新率（Hz）<input id="hdmi-custom-refresh" type="number" min="20" max="1000" step="any" value="60"></label>
+          <label>颜色格式<select id="hdmi-color-format"><option value="rgb">RGB / 4:4:4</option><option value="y420">YCbCr 4:2:0</option></select></label>
+          <label>色深<select id="hdmi-color-depth"><option value="8">8-bit</option><option value="10">10-bit</option><option value="12">12-bit</option></select></label>
         </div>
         <details class="hdmi-timing">
           <summary>输入 EDID 像素时钟</summary>
-          <label class="hdmi-clock-field">像素时钟（MHz）<input id="pixel-clock" type="number" min="0.001" max="16000" step="any" placeholder="留空使用档位预设"></label>
+          <label class="hdmi-clock-field">像素时钟（MHz）<input id="hdmi-pixel-clock" type="number" min="0.001" max="16000" step="any" placeholder="留空使用档位预设"></label>
         </details>
-        <p id="mode-info" class="field-note" aria-live="polite"></p>
+        <p id="hdmi-mode-info" class="field-note" aria-live="polite"></p>
         <div class="hdmi-select">
-          <label>HDMI 差分对<select id="pair" required></select></label>
-          <button id="pair-analysis" class="primary" type="submit">仿真该差分对</button>
-          <button id="port-analysis" type="button">判断整个 HDMI 口</button>
+          <button id="hdmi-pair-analysis" class="primary" type="submit">仿真该差分对</button>
+          <button id="hdmi-port-analysis" type="button">判断整个 HDMI 口</button>
+          <button id="hdmi-compare-modes" type="button">比较整个 HDMI 口的常用档位</button>
         </div>
       </fieldset>
     </form>
-    <section id="report" hidden>
+    <section id="hdmi-report" hidden>
       <div class="impedance-card">
-        <h2 id="verdict"></h2>
-        <p id="summary" class="field-note"></p>
+        <h2 id="hdmi-verdict"></h2>
+        <p id="hdmi-summary" class="field-note"></p>
         <table class="impedance-table">
           <thead><tr><th scope="col">差分通道指标</th><th scope="col">典型参数</th><th scope="col">较保守参数</th></tr></thead>
-          <tbody id="metrics"></tbody>
+          <tbody id="hdmi-metrics"></tbody>
         </table>
-        <p id="limitations" class="field-note"></p>
+        <p id="hdmi-limitations" class="field-note"></p>
         <div class="actions">
-          <button id="ai-review" type="button">用所选 AI 解读</button>
-          <button id="spice-export" type="button">导出 SPICE 网表</button>
+          <button id="hdmi-ai-review" type="button">用所选 AI 解读</button>
+          <button id="hdmi-spice-export" type="button">导出 SPICE 网表</button>
         </div>
-        <form id="remote-review" class="impedance-card" hidden>
-          <p id="review-destination" class="field-note"></p>
+        <form id="hdmi-remote-review" class="impedance-card" hidden>
+          <p id="hdmi-review-destination" class="field-note"></p>
           <div class="hdmi-select">
-            <label>API Key（留空使用本机 AI）<input id="review-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <label>API Key（留空使用本机 AI）<input id="hdmi-review-key" type="password" autocomplete="off" spellcheck="false"></label>
             <button class="primary" type="submit">开始解读</button>
           </div>
         </form>
-        <p id="action-result" role="status" aria-live="polite"></p>
+        <p id="hdmi-action-result" role="status" aria-live="polite"></p>
       </div>
       <div class="impedance-card">
         <div class="summary hdmi-chart-picker">
-          <h2 id="chart-title">数据眼图</h2>
-          <label>查看<select id="chart-kind">
+          <h2 id="hdmi-chart-title">数据眼图</h2>
+          <label>查看<select id="hdmi-chart-kind">
             <option value="eye">数据眼图</option>
             <option value="z">沿程阻抗</option>
             <option value="s21">插入损耗</option>
             <option value="s11">反射</option>
           </select></label>
         </div>
-        <canvas id="chart" class="hdmi-chart" role="img" aria-label="HDMI 通道图表"></canvas>
-        <p id="chart-note" class="field-note"></p>
+        <canvas id="hdmi-chart" class="hdmi-chart" role="img" aria-label="HDMI 通道图表"></canvas>
+        <p id="hdmi-chart-note" class="field-note"></p>
       </div>
       <div class="impedance-card">
         <h2>板内路径与回流</h2>
-        <ul id="coverage"></ul>
+        <ul id="hdmi-coverage"></ul>
       </div>
     </section>
-    <section id="port-report" class="impedance-card" hidden>
-      <h2 id="port-verdict"></h2>
-      <ul id="port-results"></ul>
-      <p id="port-mode" class="field-note"></p>
+    <section id="hdmi-port-report" class="impedance-card" hidden>
+      <h2 id="hdmi-port-verdict"></h2>
+      <ul id="hdmi-port-results"></ul>
+      <p id="hdmi-port-mode" class="field-note"></p>
     </section>
-  </main>
-</body>
-</html>
+    <section id="hdmi-comparison" class="impedance-card" hidden>
+      <h2>HDMI 整口档位判断</h2>
+      <table class="impedance-table">
+        <thead><tr><th scope="col">档位</th><th scope="col">板内初筛</th><th scope="col">依据和条件</th></tr></thead>
+        <tbody id="hdmi-comparison-rows"></tbody>
+      </table>
+    </section>
+</section>

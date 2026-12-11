@@ -13,8 +13,8 @@ async function openPanel(page, id, title) {
   }
 }
 
-export function openHdmi() {
-  return openPanel('/iframe/hdmi.html', 'hdmi-channel', 'HDMI 初筛')
+export function openSignals() {
+  return openPanel('/iframe/screening.html', 'signal-screening', '高速信号初筛')
 }
 
 export function openModelSettings() {

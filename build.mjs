@@ -21,14 +21,25 @@ if (typeof manifest.uuid !== 'string' || !/^[a-z0-9]{32}$/.test(manifest.uuid) |
 
 const zip = new JSZip()
 const packageFiles = [
-  'extension.json', 'iframe/style.css', 'iframe/hdmi.html', 'iframe/ai-models.html', 'README.md',
+  'extension.json', 'iframe/style.css', 'iframe/hdmi.html', 'iframe/signals.html', 'iframe/ai-models.html', 'README.md', 'CHANGELOG.md',
   'src/index.js', 'src/pcb-board.mjs', 'src/microstrip.mjs',
   'src/hdmi-layout.mjs', 'src/hdmi-channel.mjs', 'src/hdmi-app.mjs', 'src/hdmi-mode.mjs',
+  'src/signal-layout.mjs', 'src/signal-channel.mjs', 'src/signal-app.mjs', 'src/signal-modes.mjs', 'src/signal-nets.mjs',
+  'src/signal-route.mjs', 'src/signal-components.mjs', 'src/channel-discontinuities.mjs',
+  'src/signal-identification.mjs',
   'src/ai-models.mjs', 'src/ai-models-app.mjs',
   'cli/eda-tools.mjs',
+  'test/signal-identification.test.mjs', 'test/channel-model.test.mjs',
   'package.json', 'package-lock.json', 'build.mjs',
 ]
-for (const path of packageFiles) zip.file(path, await readFile(new URL(path, projectDirectory)))
+for (const path of packageFiles) {
+  zip.file(path, await readFile(new URL(path, projectDirectory)))
+}
+const [page, hdmiFragment] = await Promise.all(['iframe/signals.html', 'iframe/hdmi.html'].map(path =>
+  readFile(new URL(path, projectDirectory), 'utf8')))
+const marker = '<!-- HDMI_CONTROLS -->'
+if (!page.includes(marker)) throw new Error('高速信号面板缺少 HDMI 控件位置。')
+zip.file('iframe/screening.html', page.replace(marker, () => hdmiFragment.trim()))
 
 async function bundleProject(entry, globalName, footer) {
   const result = await build({
@@ -59,7 +70,7 @@ async function bundleProject(entry, globalName, footer) {
 
 for (const [entry, output, globalName] of [
   ['src/index.js', 'dist/index.js', 'edaEsbuildExportName'],
-  ['src/hdmi-app.mjs', 'iframe/hdmi.js', undefined],
+  ['src/signal-app.mjs', 'iframe/signals.js', undefined],
   ['src/ai-models-app.mjs', 'iframe/ai-models.js', undefined],
 ]) {
   zip.file(output, await bundleProject(entry, globalName))

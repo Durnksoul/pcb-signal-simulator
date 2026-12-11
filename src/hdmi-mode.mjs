@@ -63,3 +63,15 @@ export function resolveHdmiMode(options = {}) {
 }
 
 export const defaultHdmiMode = Object.freeze(resolveHdmiMode())
+
+export function hdmiComparisonModes({ color = 'rgb', depth = 8 } = {}) {
+  return [['720p', 60], ['1080p', 60], ['1080p', 120], ['1440p', 60], ['1440p', 144],
+    ['4k', 30], ['4k', 60], ['4k', 120], ['8k', 60]]
+    .map(([resolution, refreshHz]) => resolveHdmiMode({ resolution, refreshHz, color, depth }))
+}
+
+export function hdmiPortDecision(channels) {
+  if (channels.some(channel => channel.decision === 'fails')) return 'fails'
+  if (channels.some(channel => channel.decision === 'unknown') || channels.length !== 4) return 'unknown'
+  return channels.some(channel => channel.decision === 'conditional') ? 'conditional' : 'works'
+}

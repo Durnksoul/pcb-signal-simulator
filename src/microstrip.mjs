@@ -31,6 +31,10 @@ export function readSection(stackup, layer) {
 // Hammerstad–Jensen quasi-static microstrip with the finite conductor width correction.
 // https://qucs.sourceforge.net/tech/node75.html
 export function microstrip(width, { height, thickness, er }) {
+  return microstripParameters(width, { height, thickness, er })?.ohms ?? null
+}
+
+export function microstripParameters(width, { height, thickness, er }) {
   const ratio = width / height
   const copperRatio = thickness / height
   if (ratio < 0.01 || ratio > 100 || copperRatio >= 1) return null
@@ -40,5 +44,6 @@ export function microstrip(width, { height, thickness, er }) {
   const b = 0.564 * ((er - 0.9) / (er + 3)) ** 0.053
   const effectiveEr = (er + 1 + (er - 1) * (1 + 10 / u) ** (-a * b)) / 2
   const shape = 6 + (2 * Math.PI - 6) * Math.exp(-((30.666 / u) ** 0.7528))
-  return 60 * Math.log(shape / u + Math.hypot(1, 2 / u)) / Math.sqrt(effectiveEr)
+  const ohms = 60 * Math.log(shape / u + Math.hypot(1, 2 / u)) / Math.sqrt(effectiveEr)
+  return { ohms, effectiveEr }
 }

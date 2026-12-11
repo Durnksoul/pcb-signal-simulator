@@ -1,8 +1,8 @@
 {
   "name": "pcb-differential-assistant",
-  "version": "0.4.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node build.mjs" },
+  "scripts": { "build": "node build.mjs", "test": "node --test test/signal-identification.test.mjs test/channel-model.test.mjs" },
   "devDependencies": { "esbuild": "0.24.2", "jszip": "3.10.1" }
 }
