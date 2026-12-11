@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HDMI 1080p60 初筛</title>
+  <link rel="stylesheet" href="/iframe/style.css">
+  <script defer src="/iframe/hdmi.js"></script>
+</head>
+<body class="impedance hdmi">
+  <header class="toolbar">
+    <div><h1>HDMI 1080p60 初筛</h1><div id="board"></div></div>
+    <button id="reload" type="button">读取 PCB 选中走线</button>
+  </header>
+  <main>
+    <div id="status" role="status" aria-live="polite"></div>
+    <form id="pair-form" class="impedance-card">
+      <fieldset id="pair-fields" disabled>
+        <div class="hdmi-select">
+          <label>HDMI 差分对<select id="pair" required></select></label>
+          <button class="primary" type="submit">仿真该差分对</button>
+          <button id="port-analysis" type="button">判断整个 HDMI 口</button>
+        </div>
+      </fieldset>
+    </form>
+    <section id="report" hidden>
+      <div class="impedance-card">
+        <h2 id="verdict"></h2>
+        <p id="summary" class="field-note"></p>
+        <table class="impedance-table">
+          <thead><tr><th scope="col">差分通道指标</th><th scope="col">典型参数</th><th scope="col">较保守参数</th></tr></thead>
+          <tbody id="metrics"></tbody>
+        </table>
+        <p id="limitations" class="field-note"></p>
+        <div class="actions">
+          <button id="ai-review" type="button">用所选 AI 解读</button>
+          <button id="spice-export" type="button">导出 SPICE 网表</button>
+        </div>
+        <form id="remote-review" class="impedance-card" hidden>
+          <p id="review-destination" class="field-note"></p>
+          <div class="hdmi-select">
+            <label>API Key（留空使用本机 AI）<input id="review-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <button class="primary" type="submit">开始解读</button>
+          </div>
+        </form>
+        <p id="action-result" role="status" aria-live="polite"></p>
+      </div>
+      <div class="impedance-card">
+        <div class="summary hdmi-chart-picker">
+          <h2 id="chart-title">数据眼图</h2>
+          <label>查看<select id="chart-kind">
+            <option value="eye">数据眼图</option>
+            <option value="z">沿程阻抗</option>
+            <option value="s21">插入损耗</option>
+            <option value="s11">反射</option>
+          </select></label>
+        </div>
+        <canvas id="chart" class="hdmi-chart" role="img" aria-label="HDMI 通道图表"></canvas>
+        <p id="chart-note" class="field-note"></p>
+      </div>
+      <div class="impedance-card">
+        <h2>板内路径与回流</h2>
+        <ul id="coverage"></ul>
+      </div>
+    </section>
+    <section id="port-report" class="impedance-card" hidden>
+      <h2 id="port-verdict"></h2>
+      <ul id="port-results"></ul>
+      <p class="field-note">1080p60 8-bit 板内通道初筛，未实测。</p>
+    </section>
+  </main>
+</body>
+</html>

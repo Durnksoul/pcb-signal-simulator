@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 模型与 API</title>
+  <link rel="stylesheet" href="/iframe/style.css">
+  <script defer src="/iframe/ai-models.js"></script>
+</head>
+<body class="impedance hdmi">
+  <header class="toolbar"><h1>AI 模型与 API</h1></header>
+  <main>
+    <form id="model-form" class="impedance-card">
+      <fieldset id="model-fields">
+        <legend>结果解读</legend>
+        <div class="field-grid">
+          <label>API 格式<select id="provider">
+            <option value="auto">自动使用本机 AI</option>
+            <option value="off">关闭 AI</option>
+            <optgroup label="联网 API">
+              <option value="openai">OpenAI 兼容（Chat Completions）</option>
+              <option value="responses">OpenAI Responses</option>
+              <option value="claude">Claude Messages</option>
+            </optgroup>
+            <optgroup label="本机服务">
+              <option value="lmstudio">LM Studio</option>
+              <option value="ollama">Ollama</option>
+            </optgroup>
+          </select></label>
+          <label>API 基础地址<input id="base" type="url" autocomplete="off" spellcheck="false"></label>
+          <label>模型 ID<input id="model" type="text" list="models" autocomplete="off" spellcheck="false"><datalist id="models"></datalist></label>
+          <label id="api-key-field" hidden>API Key（用于读取列表）<input id="api-key" type="password" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <p id="api-note" class="field-note">仿真由内置 PCB 求解器运行，所选 AI 可解读数值和结论。</p>
+        <div class="actions"><button id="list" type="button">读取模型列表</button><button class="primary" type="submit">保存选择</button></div>
+      </fieldset>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>走线阻抗估算</title>
+  <link rel="stylesheet" href="/iframe/style.css">
+  <script defer src="/iframe/impedance.js"></script>
+</head>
+<body class="impedance">
+  <header class="toolbar">
+    <div>
+      <h1>走线阻抗估算</h1>
+      <div id="board">正在读取当前 PCB…</div>
+    </div>
+    <button id="reload" type="button">刷新网络</button>
+  </header>
+  <main>
+    <div id="status" role="status" aria-live="polite"></div>
+    <form id="network-form" class="impedance-card">
+      <fieldset id="network-fields" disabled>
+        <legend>选择网络</legend>
+        <div class="field-grid">
+          <label>信号类型
+            <select id="mode">
+              <option value="sd">TF / SDIO 单端</option>
+              <option value="hdmi">HDMI TMDS 差分</option>
+              <option value="usb">USB 差分</option>
+              <option value="ethernet">以太网 MDI 差分</option>
+              <option value="single">其他单端</option>
+              <option value="pair">其他差分</option>
+            </select>
+          </label>
+          <label><span id="positive-label">网络</span><input type="text" id="positive" list="net-list" required autocomplete="off"></label>
+          <label id="negative-field" hidden>N 网络<input type="text" id="negative" list="net-list" disabled autocomplete="off"></label>
+        </div>
+        <p class="field-note">按原理图确认端点。遇到串联电阻、共模电感或耦合电容，请按实际网名分段读取。</p>
+        <button class="primary" type="submit">读取走线</button>
+      </fieldset>
+      <datalist id="net-list"></datalist>
+    </form>
+    <section id="geometry" class="impedance-card" aria-labelledby="geometry-title" hidden>
+      <h2 id="geometry-title">PCB 走线与端点</h2>
+      <ul id="network-summary"></ul>
+    </section>
+    <form id="section-form" class="impedance-card" hidden>
+      <fieldset id="section-fields">
+        <legend>外层微带截面</legend>
+        <div class="field-grid">
+          <label>信号层<select id="layer"></select></label>
+          <label>紧邻参考层<input type="text" id="reference" placeholder="例如 内层 1 / GND" required></label>
+          <label>到参考层的介质厚度 (mm)<input type="number" id="height" min="0" step="any" required></label>
+          <label>信号层成品铜厚 (mm)<input type="number" id="thickness" min="0" step="any" required></label>
+          <label>介电常数 (Dk)<input type="number" id="er" min="1" max="128" step="any" required></label>
+        </div>
+        <p id="stack-note" class="field-note"></p>
+        <label class="check-section"><input type="checkbox" id="confirm" required> 已核对连续参考地，且没有紧邻的同层包地、其他铜皮或明显地缝</label>
+        <button class="primary" type="submit">估算阻抗</button>
+      </fieldset>
+    </form>
+    <section id="report" class="impedance-card" aria-labelledby="report-title" hidden>
+      <h2 id="report-title">截面估算 · 未实测</h2>
+      <p id="report-meta"></p>
+      <div class="table">
+        <table class="impedance-table">
+          <thead><tr><th scope="col">线宽 (mm)</th><th scope="col" id="gap-heading">P/N 边距 (mm)</th><th scope="col">覆盖长度 (mm)</th><th scope="col">估算阻抗 (Ω)</th></tr></thead>
+          <tbody id="report-rows"></tbody>
+        </table>
+      </div>
+      <p id="coverage"></p>
+      <p class="field-note">只覆盖所列的均匀外层直线段。内层、拐角、过孔、焊盘、连接器、近侧铜和阻焊的影响不在此模型内。</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "name": "pcb-differential-assistant",
+  "uuid": "4e795ff631e04cc2b7ea8e84c1fd8e6f",
+  "displayName": "PCB信号仿真",
+  "description": "估算 PCB 走线阻抗和 HDMI 通道眼图，识别差分对和网络类",
+  "version": "0.3.3",
+  "publisher": "soul",
+  "engines": { "eda": ">=4.1.105 <5.0.0" },
+  "categories": "PCB",
+  "keywords": ["PCB", "HDMI", "仿真", "信号完整性"],
+  "images": {},
+  "dependentExtensions": {},
+  "activationEvents": {},
+  "entry": "./dist/index",
+  "headerMenus": {
+    "pcb": [{
+      "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-menu",
+      "title": "PCB信号仿真",
+      "menuItems": [{
+        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-scan",
+        "title": "扫描差分网络",
+        "registerFn": "openAssistant"
+      }, {
+        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-impedance",
+        "title": "走线阻抗估算",
+        "registerFn": "openImpedance"
+      }, {
+        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-hdmi",
+        "title": "HDMI 1080p60 初筛",
+        "registerFn": "openHdmi"
+      }, {
+        "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-ai",
+        "title": "AI 模型",
+        "menuItems": [{
+          "id": "4e795ff631e04cc2b7ea8e84c1fd8e6f-ai-settings",
+          "title": "配置模型与 API…",
+          "registerFn": "openModelSettings"
+        }]
+      }]
+    }]
+  }
+}

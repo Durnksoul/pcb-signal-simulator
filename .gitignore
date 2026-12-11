@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.eext
+/插件输出目录/
+/仿真/
+/.ltspice-mcp/
+/ltspice-mcp.toml
+/PCB仿真开发上下文.md
+.env
+.env.*
