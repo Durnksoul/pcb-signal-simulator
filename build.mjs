@@ -56,7 +56,7 @@ async function buildExtension() {
     'src/signal-route.mjs', 'src/signal-components.mjs', 'src/channel-discontinuities.mjs',
     'src/signal-identification.mjs',
     'src/ai-models.mjs', 'src/ai-models-app.mjs',
-    'cli/eda-tools.mjs', 'cli/codex-bridge.mjs',
+    'cli/eda-tools.mjs', 'cli/codex-bridge.mjs', 'cli/codex-recognition.mjs',
     'test/signal-identification.test.mjs', 'test/channel-model.test.mjs', 'test/codex-bridge.test.mjs',
     'package.json', 'package-lock.json', 'build.mjs',
   ]

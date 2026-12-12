@@ -1,5 +1,11 @@
 # 版本记录 · Changelog
 
+## 未发布 · Unreleased
+
+- **本地快速识别**。打开 PCB 后可从网名、器件和引脚连接直接列出并核对已布线的常见高速接口。这个入口只在本地运行。网名无明显规律的信号依然可以用 Codex 辅助识别。
+- **缩短 Codex 识别回复**。桥接给常见候选编号，Codex 只返回确认的编号和新增结果，扩展仍核对原始网表。识别、分档仿真和缓存流程保持兼容。
+- **Local discovery and shorter Codex output**. Discover common routed signals locally. For model-assisted recognition, Codex approves numbered candidates and supplies additional signals when needed.
+
 ## v0.8.1
 
 - **缩小 Codex 识别范围**。可只识别 PCB 上已选中的走线。网名能明确配对时，自动补上差分对另一侧。返回结果仍通过当前 PCB 网表核对。

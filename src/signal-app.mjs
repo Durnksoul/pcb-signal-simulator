@@ -4,7 +4,7 @@ import { setHdmiSelection } from './hdmi-app.mjs'
 import { readSignalLayout } from './signal-layout.mjs'
 import { resolveSignalMode, signalModes } from './signal-modes.mjs'
 import { signalVerdicts, simulateSignal } from './signal-channel.mjs'
-import { buildSignal, identifySignals, loadSignalInventory, possibleHdmiEndpoints, protocolLabels,
+import { buildSignal, identifyLocalSignals, identifySignals, loadSignalInventory, possibleHdmiEndpoints, protocolLabels,
   signalKey } from './signal-identification.mjs'
 
 const get = id => document.getElementById(id)
@@ -12,15 +12,18 @@ const protocol = get('protocol'), mode = get('mode'), signal = get('signal')
 const chart = get('chart'), kind = get('chart-kind')
 const option = (value, label) => new Option(label, value)
 let snapshot, result
+let localCandidates = []
 let aiCandidates = []
 let manualCandidates = []
 let remoteConfig
 const format = (value, unit, decimals = 2) => Number.isFinite(value) ? `${value.toFixed(decimals)} ${unit}` : '未确认'
-const candidates = () => [...new Map([...aiCandidates, ...manualCandidates].map(item => [signalKey(item), item])).values()]
+const candidates = () => [...new Map([...localCandidates, ...aiCandidates, ...manualCandidates]
+  .map(item => [signalKey(item), item])).values()]
 const activeCandidate = () => candidates().find(item => signalKey(item) === signal.value)
 
 function busy(value) {
   get('reload').disabled = value
+  get('quick-identify').disabled = value || !snapshot || Boolean(snapshot.routingError)
   get('signal-fields').disabled = value || !candidates().length
   get('manual-fields').disabled = value || !snapshot
   get('identify-key').disabled = get('identify-run').disabled = value
@@ -40,7 +43,7 @@ function clear() {
 
 function signalLabel(item) {
   const label = item.pair ? `${item.pair.connector} · ${item.pair.lane}` : item.endpoints.join(' / ')
-  const tag = item.source === 'manual' ? '〔手动〕' : ''
+  const tag = item.source === 'manual' ? '〔手动〕' : item.source === 'local' ? '〔本地〕' : ''
   return `${tag}${item.nets.join(' / ')}${label ? ' · ' + label : ''}`
 }
 
@@ -99,6 +102,7 @@ async function refresh() {
   const previousBoard = snapshot?.board
   const previousManuallyAdded = manualCandidates
   snapshot = undefined
+  localCandidates = []
   aiCandidates = []
   manualCandidates = []
   remoteConfig = undefined
@@ -372,6 +376,18 @@ function draw() {
 }
 
 get('reload').addEventListener('click', refresh)
+get('quick-identify').addEventListener('click', () => {
+  if (!snapshot) return
+  try {
+    localCandidates = identifyLocalSignals(snapshot).candidates
+    showCandidates(signal.value)
+    get('signal-fields').disabled = !candidates().length
+    status(localCandidates.length ? `本地快速识别找到 ${localCandidates.length} 条候选。可直接选择档位初筛。` :
+      '本地规则未找到可核对的候选。可用 Codex 识别或手动添加。')
+  } catch (error) {
+    status(String(error?.message || error), true)
+  }
+})
 get('signal-form').addEventListener('submit', analyze)
 get('compare-modes').addEventListener('click', compareModes)
 protocol.addEventListener('change', () => updateProtocol())

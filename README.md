@@ -72,6 +72,8 @@ npm run build
 
 只测一组走线时，先在 PCB 上选线，再点 **只识别选中的网络**。网名能识别差分对时会自动补上另一侧，其他差分对可同时选中两条线。v0.8.1 的本机桥接会复用相同模型和相同识别输入的有效结果。已确认网名时也可以手动添加，直接用本地求解器比较速率。使用缓存功能时，请在正在进行的识别结束后，用当前项目中的脚本重新启动本机桥接。
 
+开发版面板新增 **本地快速识别**。这个入口用本地规则和网表核对常见接口，识别和分档仿真都不消耗模型额度。网名难以辨认或规则漏识别时，可用 Codex 辅助。更新后的桥接让 Codex 返回确认的候选号及新增项，减少重复输出。
+
 桥接监听在 `127.0.0.1:33784`。账号登录、凭据和用量由官方 Codex 程序处理。若桥接找不到 Codex，可在启动前把 `PCB_CODEX_BIN` 指向官方可执行文件。以下为 PowerShell 示例。
 
 ```powershell
@@ -196,6 +198,8 @@ The extension saves base URLs and model IDs by format. HDMI result interpretatio
 3. Open High-speed Signal Screening on the active PCB and click **用 Codex 识别**. The extension sends routed net names and selected pin relationships to Codex through the loopback bridge. It verifies the returned signals before screening them with the numerical solver.
 
 To save model usage in v0.8.1, select traces before opening the panel and choose **只识别选中的网络**. The extension includes known pairing partners. Identical recognition input and model reuse an in-memory result while the new bridge runs. Use manual entry when the net names are already known. Wait for any active request to finish before restarting the bridge with the updated script.
+
+The development panel adds **本地快速识别** for rule-based discovery without a model request. Codex can help with unfamiliar signal names. The updated bridge asks Codex to approve numbered candidates and supply additional signals, reducing repeated output.
 
 The local bridge listens on `127.0.0.1:33784`. Official Codex handles authentication, credentials, and account usage. If its executable is unavailable on PATH, set `PCB_CODEX_BIN` to the official binary before starting the bridge.
 

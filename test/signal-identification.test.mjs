@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSignal, identificationInput, identifySignals, loadSignalInventory, readIdentifiedSignals } from '../src/signal-identification.mjs'
+import { buildSignal, identificationInput, identifyLocalSignals, identifySignals, loadSignalInventory, readIdentifiedSignals } from '../src/signal-identification.mjs'
 import { simulateSignal } from '../src/signal-channel.mjs'
 import { resolveSignalMode } from '../src/signal-modes.mjs'
 import { run } from '../cli/eda-tools.mjs'
@@ -162,6 +162,16 @@ test('selected-only recognition sends the selected conductor and its known partn
   const withoutPairHint = identificationInput({ ...inventory, selected: ['BOARD_20', 'BOARD_21'] }, { selectedOnly: true })
   assert.deepEqual(withoutPairHint.names, ['BOARD_20', 'BOARD_21'])
   assert.match(withoutPairHint.input, /CSI_D0_P/)
+})
+
+test('local recognition verifies named USB and HDMI pairs without calling a model', async () => {
+  const api = fixture()
+  api.sys_ClientUrl = { request: async () => assert.fail('Local recognition used the model bridge') }
+  const inventory = await loadSignalInventory(api)
+  const { candidates } = identifyLocalSignals(inventory)
+  assert.deepEqual(candidates.map(item => item.protocol), ['usb2', 'hdmi'])
+  assert.ok(candidates.every(item => item.source === 'local'))
+  assert.equal(candidates[1].pair.connector, 'J2')
 })
 
 test('blank API key uses loopback without contacting the configured remote host', async () => {

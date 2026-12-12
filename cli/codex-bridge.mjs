@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { codexBridge, explanationInstructions } from '../src/ai-models.mjs'
-import { decodeSignalRows, identificationInstructions } from '../src/signal-identification.mjs'
+import { decodeSignalRows } from '../src/signal-identification.mjs'
+import { codexRecognitionInstructions, expandCodexRecognition, prepareCodexRecognition } from './codex-recognition.mjs'
 
 const host = '127.0.0.1'
 const port = 33784
@@ -88,7 +89,6 @@ function codexRuntime(binary) {
     },
     async infer({ model, input, task }) {
       const cwd = await mkdtemp(join(tmpdir(), 'pcb-codex-'))
-      const instructions = task === 'identify' ? identificationInstructions : explanationInstructions
       const args = ['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
         '--sandbox', 'read-only', '--color', 'never', '--json', '--disable', 'shell_tool',
         '--disable', 'multi_agent_v2', '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
@@ -96,8 +96,13 @@ function codexRuntime(binary) {
       if (model !== codexBridge.autoModel) args.push('--model', model)
       args.push('-')
       try {
-        const prompt = instructions + '\n仅根据下文提供的数据作答。不要调用工具。\n数据 JSON\n' + input
-        return readCodexAnswer(await command(binary, args, { cwd, input: prompt, timeoutMs: codexBridge.timeoutMs }))
+        const recognition = task === 'identify' ? prepareCodexRecognition(JSON.parse(input)) : null
+        const instructions = recognition ? codexRecognitionInstructions : explanationInstructions
+        const prompt = instructions + '\n仅根据下文提供的数据作答。不要调用工具。\n数据 JSON\n' + (recognition?.input ?? input)
+        const answer = readCodexAnswer(await command(binary, args, { cwd, input: prompt, timeoutMs: codexBridge.timeoutMs }))
+        if (!recognition) return answer
+        try { return expandCodexRecognition(answer, recognition.review) }
+        catch (error) { throw fail(502, error.message) }
       } finally {
         await rmdir(cwd).catch(() => {})
       }

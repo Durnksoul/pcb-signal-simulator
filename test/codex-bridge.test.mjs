@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createCodexBridge, readCodexAnswer } from '../cli/codex-bridge.mjs'
+import { expandCodexRecognition, prepareCodexRecognition } from '../cli/codex-recognition.mjs'
 
 test('Codex bridge checks login before routing PCB jobs and accepts its completed answer', async t => {
   let connected = false, logins = 0, calls = 0
@@ -52,4 +53,18 @@ test('Codex event parsing accepts agent messages and maps failures without expos
   assert.throws(() => readCodexAnswer({ code: 2, stdout: '', stderr: 'raw error 401 sensitive detail' }), {
     status: 401, message: '请重新连接 Codex 的 ChatGPT 账号。',
   })
+})
+
+test('compact Codex replies expand approved hints and preserve newly found pairs', () => {
+  const raw = { nets: [[1, 'USB2_HOST1_DP', []], [2, 'USB2_HOST1_DM', []], [3, 'PHY_MCLK', []],
+    [4, 'BOARD_P', []], [5, 'BOARD_N', []]], components: [['J1', 'USB-A USB-A']], namingHints: [['usb2', 1, 2], ['rgmii', 3]] }
+  const { review, input } = prepareCodexRecognition(raw)
+  assert.deepEqual(review[1], [2, 'rgmii', 3, null, 'reference'])
+  assert.deepEqual(JSON.parse(input).components, [['J1', 'USB-A']])
+  assert.deepEqual(JSON.parse(input).nets, raw.nets)
+  const oldRows = [['usb2', 1, 2, 'data'], ['dphy', 4, 5, 'data']]
+  const compact = '{"accept":[1,1],"extra":[["dphy",4,5,"data"]]}'
+  assert.deepEqual(JSON.parse(expandCodexRecognition(compact, review)).signals, oldRows)
+  assert.deepEqual(JSON.parse(expandCodexRecognition(JSON.stringify({ signals: oldRows }), review)).signals, oldRows)
+  assert.throws(() => expandCodexRecognition('{"accept":[3],"extra":[]}', review), /无效的候选号/)
 })
