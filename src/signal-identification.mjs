@@ -9,6 +9,14 @@ export const protocolLabels = { hdmi: 'HDMI', ...Object.fromEntries(
 
 const clockProtocols = new Set(['dphy', 'lvds', 'pcie', 'rgmii'])
 const noSignal = /^(?:GND|AGND|DGND|PGND|VSS)(?:$|[_-])|^(?:VCC|VDD|VBUS|VIN|POWER)(?:$|[_-]|\d)/i
+const nonData = /(?:^|[_-])(?:AUX|HPD|DDC|SCL|SDA|MDC|MDIO|VBUS|GND|RESET|RST|PWR|VCC|VDD)(?:$|[_-]|\d)/i
+const highSpeedFamily = /(?:^|[_-])(?:USB[\d.]*|HDMI\d*|MIPI\d*|DSI\w*|CSI\w*|LVDS\w*|PCIE\d*|SATA\d*|RGMII\d*|PHY\d*|EDP\d*)(?:[_-]|$)/i
+const laneMark = /(?:^|[_-])(?:D[PNM+\-]|D\d+[PN]?|DP\d+|DN\d+|CLK[PN]?|CK[PN]?|MC\d*[PN]?|Y\d+[PN]?|LANE\d+[PN]?|(?:SS)?[RT]X(?:D\d+|CLK|CTL|EN|DV|\d*[PN])?)(?:$|[_/\-])/i
+
+function highSpeedClue(value) {
+  return typeof value === 'string' && !nonData.test(value) &&
+    (highSpeedFamily.test(value) && laneMark.test(value) || /(?:^|[_-])MDI[PN]\d/i.test(value))
+}
 
 export async function loadSignalInventory(api) {
   const snapshot = await readPcbSnapshot(api)
@@ -77,21 +85,22 @@ export function signalKey(candidate) {
   return JSON.stringify([candidate.protocol, [...candidate.nets].sort(), candidate.pair?.connector])
 }
 
-export function identificationInput(inventory, { selectedOnly = false } = {}) {
+export function identificationInput(inventory, { selectedOnly = false, scope } = {}) {
   const routed = inventory.names.filter(net => inventory.routed.has(net) && !noSignal.test(net) &&
     inventory.pinsByNet.get(net).length)
   const known = classifySignals(routed, inventory.components).map(({ protocol, nets, role }) => ({ protocol, nets, role }))
   known.push(...inventory.knownHdmi.map(pair => ({
     protocol: 'hdmi', nets: [pair.p, pair.n], role: pair.lane === 'CLK' ? 'clock' : 'data',
   })))
-  const selected = new Set(inventory.selected)
-  const scope = new Set(selected)
-  if (selectedOnly) {
+  const limited = selectedOnly || scope !== undefined
+  const requested = new Set(scope ?? inventory.selected)
+  const included = new Set(requested)
+  if (limited) {
     for (const { nets } of known) {
-      if (nets.some(net => selected.has(net))) nets.forEach(net => scope.add(net))
+      if (nets.some(net => requested.has(net))) nets.forEach(net => included.add(net))
     }
   }
-  const names = selectedOnly ? routed.filter(net => scope.has(net)) : routed
+  const names = limited ? routed.filter(net => included.has(net)) : routed
   const ids = new Map(names.map((net, i) => [net, i + 1]))
   const parts = new Map()
   const wires = names.map(name => {
@@ -158,12 +167,41 @@ export function readIdentifiedSignals(inventory, names, hints, text, source = 'a
 export function identifyLocalSignals(inventory) {
   if (inventory.routingError) throw new Error(inventory.routingError)
   const { names, hints, proposals } = identificationInput(inventory)
-  return readIdentifiedSignals(inventory, names, hints, JSON.stringify({ signals: proposals }), 'local')
+  const result = readIdentifiedSignals(inventory, names, hints, JSON.stringify({ signals: proposals }), 'local')
+  const protocolsByNet = new Map()
+  for (const { protocol, nets } of result.candidates) for (const net of nets) {
+    if (!protocolsByNet.has(net)) protocolsByNet.set(net, new Set())
+    protocolsByNet.get(net).add(protocol)
+  }
+  const candidates = result.candidates.filter(item => item.nets.every(net => protocolsByNet.get(net).size === 1))
+  return { candidates, skipped: result.skipped + result.candidates.length - candidates.length }
 }
 
-export async function identifySignals(api, inventory, config, apiKey, { selectedOnly = false } = {}) {
+export function findSignalsNeedingAi(inventory, localCandidates) {
+  const resolved = new Set(localCandidates.flatMap(candidate => candidate.nets))
+  const selected = new Set(inventory.selected)
+  const unresolved = inventory.names.filter(net => {
+    if (resolved.has(net) || !inventory.routed.has(net) || noSignal.test(net) || nonData.test(net)) return false
+    const pins = inventory.pinsByNet.get(net)
+    return new Set(pins.map(([ref]) => ref)).size >= 2
+  })
+  if (!selected.size) return unresolved.filter(net =>
+    highSpeedClue(net) || inventory.pinsByNet.get(net).some(([, , name]) => highSpeedClue(name)))
+
+  const selectedPending = unresolved.filter(net => selected.has(net))
+  const partners = new Set()
+  for (const net of selectedPending) for (const [ref, , name] of inventory.pinsByNet.get(net)) {
+    if (!highSpeedClue(name) || !/(?:P|N|\+|-)$/i.test(name)) continue
+    const other = { P: 'N', N: 'P', '+': '-', '-': '+' }[name.at(-1).toUpperCase()]
+    partners.add(JSON.stringify([ref, name.slice(0, -1).toUpperCase() + other]))
+  }
+  return unresolved.filter(net => selected.has(net) || inventory.pinsByNet.get(net).some(([ref, , name]) =>
+    typeof name === 'string' && partners.has(JSON.stringify([ref, name.toUpperCase()]))))
+}
+
+export async function identifySignals(api, inventory, config, apiKey, { selectedOnly = false, scope } = {}) {
   if (inventory.routingError) throw new Error(inventory.routingError)
-  const { names, hints, input } = identificationInput(inventory, { selectedOnly })
+  const { names, hints, input } = identificationInput(inventory, { selectedOnly, scope })
   if (selectedOnly && !names.length) throw new Error('请先选中有布线的信号。网名无法确认配对时，请选中差分对的两条线。')
   if (!names.length) return { candidates: [], skipped: 0 }
   if (input.length > 96000) throw new Error('当前板的网表超出单次 AI 识别范围，请手动添加需要初筛的信号。')

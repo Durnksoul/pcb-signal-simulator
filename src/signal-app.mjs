@@ -1,10 +1,10 @@
-import { codexBridge, getModelConfig, needsModelConsent, usesApiKey } from './ai-models.mjs'
+import { codexBridge, getModelConfig, usesApiKey } from './ai-models.mjs'
 import { hdmiPairs } from './hdmi-layout.mjs'
 import { setHdmiSelection } from './hdmi-app.mjs'
 import { readSignalLayout } from './signal-layout.mjs'
 import { resolveSignalMode, signalModes } from './signal-modes.mjs'
 import { signalVerdicts, simulateSignal } from './signal-channel.mjs'
-import { buildSignal, identifyLocalSignals, identifySignals, loadSignalInventory, possibleHdmiEndpoints, protocolLabels,
+import { buildSignal, findSignalsNeedingAi, identifyLocalSignals, identifySignals, loadSignalInventory, possibleHdmiEndpoints, protocolLabels,
   signalKey } from './signal-identification.mjs'
 
 const get = id => document.getElementById(id)
@@ -15,24 +15,33 @@ let snapshot, result
 let localCandidates = []
 let aiCandidates = []
 let manualCandidates = []
-let remoteConfig
+let remoteConfig, pendingKeyScope
+let foregroundBusy = false
+let identifying = false
 const format = (value, unit, decimals = 2) => Number.isFinite(value) ? `${value.toFixed(decimals)} ${unit}` : '未确认'
 const candidates = () => [...new Map([...localCandidates, ...aiCandidates, ...manualCandidates]
   .map(item => [signalKey(item), item])).values()]
 const activeCandidate = () => candidates().find(item => signalKey(item) === signal.value)
 
 function busy(value) {
-  get('reload').disabled = value
-  get('quick-identify').disabled = value || !snapshot || Boolean(snapshot.routingError)
+  foregroundBusy = value
+  get('reload').disabled = value || identifying
   get('signal-fields').disabled = value || !candidates().length
   get('manual-fields').disabled = value || !snapshot
-  get('identify-key').disabled = get('identify-run').disabled = value
-  get('identify-selection').disabled = value || !snapshot?.selected.length
+  get('identify-key').disabled = get('identify-run').disabled = value || identifying
+  get('identify-selection').disabled = value || identifying || !snapshot?.selected.length
 }
 
 function status(text, error = false) {
   get('status').textContent = text
   get('status').dataset.error = String(error)
+}
+
+function identificationStatus(text, error = false) {
+  const output = get('identify-status')
+  output.hidden = !text
+  output.textContent = text
+  output.dataset.error = String(error)
 }
 
 function clear() {
@@ -47,15 +56,15 @@ function signalLabel(item) {
   return `${tag}${item.nets.join(' / ')}${label ? ' · ' + label : ''}`
 }
 
-function updateProtocol(keepSignal, keepMode) {
+function updateProtocol(keepSignal, keepMode, preserveReport = false) {
   const sameProtocol = candidates().filter(item => item.protocol === protocol.value)
   signal.replaceChildren(...sameProtocol.map(item => option(signalKey(item), signalLabel(item))))
   if (sameProtocol.some(item => signalKey(item) === keepSignal)) signal.value = keepSignal
   if (!sameProtocol.length) signal.replaceChildren(option('', '识别或手动添加信号后选择'))
-  updateSignal(keepMode)
+  if (!preserveReport) updateSignal(keepMode)
 }
 
-function showCandidates(preferred) {
+function showCandidates(preferred, previousCandidate) {
   const available = candidates()
   const selected = available.find(item => signalKey(item) === preferred) ??
     available.find(item => snapshot?.selected.length && snapshot.selected.every(net => item.nets.includes(net))) ?? available[0]
@@ -64,7 +73,8 @@ function showCandidates(preferred) {
   protocol.replaceChildren(...Object.entries(protocolLabels).filter(([id]) => present.has(id)).map(([id, label]) => option(id, label)))
   if (!selected) protocol.replaceChildren(option('', '当前没有已识别的接口'))
   protocol.value = selected?.protocol ?? ''
-  updateProtocol(selected ? signalKey(selected) : undefined, previous === protocol.value ? mode.value : undefined)
+  updateProtocol(selected ? signalKey(selected) : undefined, previous === protocol.value ? mode.value : undefined,
+    Boolean(selected && selected === previousCandidate))
 }
 
 function updateSignal(keepMode = mode.value) {
@@ -106,8 +116,10 @@ async function refresh() {
   aiCandidates = []
   manualCandidates = []
   remoteConfig = undefined
+  pendingKeyScope = undefined
   get('identify-remote').hidden = get('manual-panel').hidden = true
   get('identify-key').value = ''
+  identificationStatus('')
   busy(true)
   showCandidates()
   status('正在读取 PCB 网络…')
@@ -132,22 +144,34 @@ async function refresh() {
     get('manual-net-options').replaceChildren(...snapshot.names.map(net => option(net, net)))
     get('manual-status').textContent = ''
     updateManualFields()
+    if (snapshot.routingError) {
+      showCandidates()
+      throw new Error(snapshot.routingError)
+    }
+    localCandidates = identifyLocalSignals(snapshot).candidates
     showCandidates()
-    if (snapshot.routingError) throw new Error(snapshot.routingError)
+    status(localCandidates.length ? `本地识别已列出 ${localCandidates.length} 条候选，可直接选择档位初筛。` :
+      '本地规则未找到可核对的候选。')
     const config = await getModelConfig(eda)
-    if (needsModelConsent(config.provider)) {
-      const codex = config.provider === 'codex'
-      remoteConfig = config
-      get('identify-key-field').hidden = !usesApiKey(config.provider)
-      get('identify-selection').hidden = !codex
-      get('identify-run').textContent = codex ? '用 Codex 识别' : '用所选 AI 识别'
-      get('identify-destination').textContent = codex ?
-        'Codex 会接收待识别的网名、器件位号、部分型号和引脚关系。只测一组时，可在打开面板前先选中走线。' :
-        `联网识别会把网名、器件位号、部分型号和引脚关系发送给 ${new URL(config.base).host} 的 ${config.model}。`
-      get('identify-remote').hidden = false
-      status(codex ? '点击「用 Codex 识别」开始。' : '请确认使用已选模型，或留空改用本机模型。')
-    } else if (config.provider === 'off') status('AI 已关闭。可在「AI 模型」菜单启用，或手动添加。')
-    else await runIdentification(config)
+    if (config.provider === 'off') return
+    const codex = config.provider === 'codex'
+    const requiresKey = usesApiKey(config.provider)
+    remoteConfig = config
+    get('identify-key-field').hidden = !requiresKey
+    get('identify-selection').hidden = false
+    get('identify-run').textContent = codex ? '用 Codex 复核整板' : '用所选 AI 复核整板'
+    get('identify-destination').textContent = codex ?
+      '本地无法确认的候选会自动交给 Codex。本次只测一组时，可先在 PCB 上选线再打开面板。' :
+      requiresKey ? `可将识别范围内的网名、位号、型号和引脚关系发送给 ${new URL(config.base).host} 的 ${config.model}。` :
+        '本地规则无法确认的候选会自动交给所选本机模型。'
+    get('identify-remote').hidden = false
+    const scope = findSignalsNeedingAi(snapshot, localCandidates)
+    if (scope.length && !requiresKey) void runIdentification(config, '', { scope })
+    else if (scope.length) {
+      pendingKeyScope = scope
+      get('identify-run').textContent = '用所选 AI 补认'
+      identificationStatus(`有 ${scope.length} 个待识别网络。当前服务需要填写本次请求的 API Key。`)
+    }
   } catch (error) {
     if (!snapshot) get('board').textContent = ''
     status(String(error?.message || error), true)
@@ -156,33 +180,39 @@ async function refresh() {
   }
 }
 
-async function runIdentification(config, credential, selectedOnly = false) {
+async function runIdentification(config, credential, { selectedOnly = false, scope } = {}) {
   const current = snapshot
-  if (!current) return
+  if (!current || identifying) return
   let deadline
-  busy(true)
-  status(selectedOnly ? 'Codex 正在识别选中的网络…' :
-    config.provider === 'codex' ? 'Codex 正在识别当前 PCB 的已布线高速信号…' : '正在识别当前 PCB 的已布线高速信号…')
+  identifying = true
+  busy(foregroundBusy)
+  identificationStatus(scope ? `AI 正在补充识别 ${scope.length} 个待确认网络…` :
+    selectedOnly ? 'AI 正在识别选中的网络…' : 'AI 正在复核整板的高速信号…')
   try {
     const detected = await Promise.race([
-      identifySignals(eda, current, config, credential, { selectedOnly }),
+      identifySignals(eda, current, config, credential, { selectedOnly, scope }),
       new Promise((_, reject) => {
         deadline = setTimeout(() => reject(new Error('等待模型识别超时。可重试或手动添加。')),
           config.provider === 'codex' ? codexBridge.timeoutMs + 15000 : 90000)
       }),
     ])
     if (snapshot !== current) return
-    aiCandidates = detected.candidates
-    showCandidates(signal.value)
+    const previous = activeCandidate()
+    const localKeys = new Set(localCandidates.map(signalKey))
+    const additions = scope ? detected.candidates.filter(item => !localKeys.has(signalKey(item))) : detected.candidates
+    aiCandidates = scope || selectedOnly ? [...new Map([...aiCandidates, ...additions].map(item => [signalKey(item), item])).values()] : additions
+    showCandidates(signal.value, previous)
+    busy(foregroundBusy)
     const note = detected.skipped ? `另有 ${detected.skipped} 条模型建议未通过网表核对。` : ''
     const source = detected.cached ? '复用本机上次的 Codex 识别结果，未发起新请求。' : ''
-    status(aiCandidates.length ? `${source}${detected.model} 识别到 ${aiCandidates.length} 条信号。${note}` :
+    identificationStatus(additions.length ? `${source}${detected.model} 识别到 ${additions.length} 条信号。${note}` :
       'AI 没有识别到可核对的已布线高速信号。可手动添加。' + note)
   } catch (error) {
-    status(String(error?.message || error), true)
+    identificationStatus(String(error?.message || error), true)
   } finally {
     clearTimeout(deadline)
-    busy(false)
+    identifying = false
+    busy(foregroundBusy)
   }
 }
 
@@ -376,18 +406,6 @@ function draw() {
 }
 
 get('reload').addEventListener('click', refresh)
-get('quick-identify').addEventListener('click', () => {
-  if (!snapshot) return
-  try {
-    localCandidates = identifyLocalSignals(snapshot).candidates
-    showCandidates(signal.value)
-    get('signal-fields').disabled = !candidates().length
-    status(localCandidates.length ? `本地快速识别找到 ${localCandidates.length} 条候选。可直接选择档位初筛。` :
-      '本地规则未找到可核对的候选。可用 Codex 识别或手动添加。')
-  } catch (error) {
-    status(String(error?.message || error), true)
-  }
-})
 get('signal-form').addEventListener('submit', analyze)
 get('compare-modes').addEventListener('click', compareModes)
 protocol.addEventListener('change', () => updateProtocol())
@@ -398,7 +416,8 @@ get('identify-remote').addEventListener('submit', event => {
   if (!remoteConfig) return
   const credential = get('identify-key').value
   get('identify-key').value = ''
-  void runIdentification(remoteConfig, credential, event.submitter?.id === 'identify-selection')
+  const selectedOnly = event.submitter?.id === 'identify-selection'
+  void runIdentification(remoteConfig, credential, { selectedOnly, scope: selectedOnly ? undefined : pendingKeyScope })
 })
 get('manual-protocol').replaceChildren(...Object.entries(protocolLabels).map(([id, label]) => option(id, label)))
 get('manual-protocol').value = 'usb2'

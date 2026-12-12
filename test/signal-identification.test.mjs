@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSignal, identificationInput, identifyLocalSignals, identifySignals, loadSignalInventory, readIdentifiedSignals } from '../src/signal-identification.mjs'
+import { buildSignal, findSignalsNeedingAi, identificationInput, identifyLocalSignals, identifySignals, loadSignalInventory, readIdentifiedSignals } from '../src/signal-identification.mjs'
 import { simulateSignal } from '../src/signal-channel.mjs'
 import { resolveSignalMode } from '../src/signal-modes.mjs'
 import { run } from '../cli/eda-tools.mjs'
@@ -172,6 +172,43 @@ test('local recognition verifies named USB and HDMI pairs without calling a mode
   assert.deepEqual(candidates.map(item => item.protocol), ['usb2', 'hdmi'])
   assert.ok(candidates.every(item => item.source === 'local'))
   assert.equal(candidates[1].pair.connector, 'J2')
+})
+
+test('automatic AI scope omits known signals and includes an unresolved pair from matching pin labels', async () => {
+  const api = fixture()
+  const inventory = await loadSignalInventory(api)
+  const { candidates } = identifyLocalSignals(inventory)
+  const modelConfig = { provider: 'codex' }
+  api.sys_ClientUrl = { request: async () => assert.fail('A resolved selection needs no model request') }
+  const known = findSignalsNeedingAi(inventory, candidates)
+  assert.deepEqual(known, [])
+  assert.deepEqual(await identifySignals(api, inventory, modelConfig, '', { scope: known }), { candidates: [], skipped: 0 })
+
+  const selectedUnknown = { ...inventory, selected: ['BOARD_20'] }
+  const scope = findSignalsNeedingAi(selectedUnknown, candidates)
+  assert.deepEqual(scope, ['BOARD_20', 'BOARD_21'])
+  assert.deepEqual(findSignalsNeedingAi({ ...inventory, selected: [] }, candidates), scope)
+  api.sys_ClientUrl = { request: async (_url, _method, body) => {
+    const request = JSON.parse(body)
+    assert.deepEqual(JSON.parse(request.input).nets.map(([, name]) => name), scope)
+    return { ok: true, json: async () => ({ text: '{"signals":[["dphy",1,2,"data"]]}' }) }
+  } }
+  const answer = await identifySignals(api, selectedUnknown, modelConfig, '', { scope })
+  assert.deepEqual(answer.candidates.map(item => item.nets), [scope])
+})
+
+test('a routed pair with conflicting local protocol hints is handed to AI instead of shown as locally resolved', () => {
+  const names = ['USB3_HOST_SSTXP/SATA1_TXP', 'USB3_HOST_SSTXN/SATA1_TXN']
+  const components = [
+    { ref: 'U1', model: 'USB/SATA controller', pins: names.map((net, i) => ({ net, number: String(i + 1) })) },
+    { ref: 'J1', model: 'Shared port', pins: names.map((net, i) => ({ net, number: String(i + 1) })) },
+  ]
+  const inventory = { names, components, routed: new Set(names), knownHdmi: [], selected: [],
+    pinsByNet: new Map(names.map((net, i) => [net, components.map(part => [part.ref, String(i + 1)])])),
+    partsByRef: new Map(components.map(part => [part.ref, part])) }
+  const result = identifyLocalSignals(inventory)
+  assert.deepEqual(result, { candidates: [], skipped: 2 })
+  assert.deepEqual(findSignalsNeedingAi(inventory, result.candidates), names)
 })
 
 test('blank API key uses loopback without contacting the configured remote host', async () => {

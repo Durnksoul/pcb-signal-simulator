@@ -25,7 +25,7 @@ function updateControls() {
   apiKey.disabled = !remote
   base.placeholder = defaultBase(provider.value)
   get('api-note').textContent = codex ?
-    '先启动本机 Codex 桥接，再连接 ChatGPT 账号。模型留空使用 Codex 默认模型。发起识别时由你确认上传板上网名和部分器件连接。' : remote ?
+    '先启动本机 Codex 桥接，再连接 ChatGPT 账号。保存后，扩展会自动把本地规则无法确认的候选网名和引脚关系发送给 Codex。模型留空使用默认模型。' : remote ?
     '可用服务商的 HTTPS 地址或兼容网关。密钥只用于当次识别或解读，留空使用本机 AI。' :
     '自动模式优先使用此前保存的本机模型，也会查找本机运行的 LM Studio 和 Ollama。';
 }

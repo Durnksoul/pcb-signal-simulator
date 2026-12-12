@@ -60,7 +60,7 @@ npm run build
 
 在 **高级 → PCB信号仿真 → AI 模型 → 配置模型与 API…** 可选择 Codex、OpenAI 兼容 Chat Completions、OpenAI Responses、Claude Messages、LM Studio 或 Ollama。联网 API 格式接受服务商或兼容网关的 HTTPS Base URL，可以读取模型列表，也可以直接填模型 ID。
 
-打开面板时，本机模式会识别已布线信号。联网模式在显示目标服务后，需要点「用所选 AI 识别」确认。识别会用到网名、位号、部分型号、引脚号及连接关系。HDMI 结果页的「用所选 AI 解读」只提交仿真摘要。未配置联网 API 或密钥留空时尝试本机模型。选择「关闭 AI」可停用识别和解读，继续使用手动添加。
+打开面板或重新读取 PCB 时，先按本地规则列出网表核对过的候选。选中的网络无法识别时，会按选线范围自动补认。整板读取时，自动补认只处理还有高速信号线索的未知网络。选定 Codex 或本机文本模型后，补认会自动运行。选择需要 API Key 的服务时，面板会提示填写本次密钥。选择「关闭 AI」后，仍可用本地规则和手动添加。HDMI 结果页的 AI 解读提交的是仿真摘要。
 
 扩展记住各格式的地址和模型，密钥仅用于当前请求。嘉立创扩展需允许外部交互，目标服务也要支持跨域。不同 AI 模型负责文字解读，阻抗、眼图和工程初筛由板内求解器计算。
 
@@ -68,11 +68,11 @@ npm run build
 
 1. 导入 v0.8.0 或后续版本的安装包。在同一台电脑安装 Node.js 20+ 和官方 Codex 程序。在项目目录运行 `npm run codex:bridge`，并保持本机桥接运行。PowerShell 可用 `npm.cmd run codex:bridge`。
 2. 在扩展的「AI 模型」里选 **Codex（ChatGPT 账号）**。如果已经用 ChatGPT Plus 登录，点「读取模型列表」检查连接。如果本机官方 Codex 尚未识别登录，点「连接 Codex 账号」，在浏览器完成官方登录。模型可留空使用默认值，或手填账号支持的模型 ID。保存选择。 [Codex 官方登录说明](https://learn.chatgpt.com/docs/auth)
-3. 打开当前 PCB 的「高速信号初筛」，点 **用 Codex 识别**。扩展会通过本机桥接将已布线网名和部分器件连接交给 Codex，按网表核对返回结果，再提供分档初筛。HDMI 结果页也可以选择用 Codex 解读仿真摘要。
+3. 打开当前 PCB 的「高速信号初筛」。面板先列出本地候选，再通过本机桥接把待确认的网名和引脚关系交给 Codex 自动补认，返回结果会再次核对网表。已列出的候选可以直接做分档初筛。HDMI 结果页也可以选择用 Codex 解读仿真摘要。
 
 只测一组走线时，先在 PCB 上选线，再点 **只识别选中的网络**。网名能识别差分对时会自动补上另一侧，其他差分对可同时选中两条线。v0.8.1 的本机桥接会复用相同模型和相同识别输入的有效结果。已确认网名时也可以手动添加，直接用本地求解器比较速率。使用缓存功能时，请在正在进行的识别结束后，用当前项目中的脚本重新启动本机桥接。
 
-开发版面板新增 **本地快速识别**。这个入口用本地规则和网表核对常见接口，识别和分档仿真都不消耗模型额度。网名难以辨认或规则漏识别时，可用 Codex 辅助。更新后的桥接让 Codex 返回确认的候选号及新增项，减少重复输出。
+本地识别和分档仿真不消耗模型额度。遇到完全没有高速线索的网名，可以先在 PCB 上选线，再打开面板让 Codex 自动核对这组线。更新后的桥接让 Codex 返回确认的候选号及新增项，减少重复输出。
 
 桥接监听在 `127.0.0.1:33784`。账号登录、凭据和用量由官方 Codex 程序处理。若桥接找不到 Codex，可在启动前把 `PCB_CODEX_BIN` 指向官方可执行文件。以下为 PowerShell 示例。
 
@@ -195,11 +195,11 @@ The extension saves base URLs and model IDs by format. HDMI result interpretatio
 
 1. Import v0.8.0 or later. Install Node.js 20+ and the official Codex executable on the same computer. Run `npm run codex:bridge` from the project directory and keep it open.
 2. In the extension's AI settings, select **Codex（ChatGPT 账号）**. Check your ChatGPT Plus session with the model-list button or use the connect button to start the official browser sign-in. Save the default or enter a model ID supported by your account. [Codex sign-in](https://learn.chatgpt.com/docs/auth)
-3. Open High-speed Signal Screening on the active PCB and click **用 Codex 识别**. The extension sends routed net names and selected pin relationships to Codex through the loopback bridge. It verifies the returned signals before screening them with the numerical solver.
+3. Open High-speed Signal Screening on the active PCB. Local candidates appear first. The extension sends unresolved selected nets or unresolved high-speed hints to Codex automatically. It checks the model's results against the netlist.
 
 To save model usage in v0.8.1, select traces before opening the panel and choose **只识别选中的网络**. The extension includes known pairing partners. Identical recognition input and model reuse an in-memory result while the new bridge runs. Use manual entry when the net names are already known. Wait for any active request to finish before restarting the bridge with the updated script.
 
-The development panel adds **本地快速识别** for rule-based discovery without a model request. Codex can help with unfamiliar signal names. The updated bridge asks Codex to approve numbered candidates and supply additional signals, reducing repeated output.
+Local discovery and numerical screening use no model requests. Select a trace before opening the panel if its net names and pin labels lack usable high-speed hints. The updated bridge asks Codex to approve numbered candidates and supply additional signals, reducing repeated output.
 
 The local bridge listens on `127.0.0.1:33784`. Official Codex handles authentication, credentials, and account usage. If its executable is unavailable on PATH, set `PCB_CODEX_BIN` to the official binary before starting the bridge.
 

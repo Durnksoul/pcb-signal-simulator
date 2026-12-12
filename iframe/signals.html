@@ -10,15 +10,13 @@
 <body class="impedance hdmi">
   <header class="toolbar">
     <div><h1>高速信号初筛</h1><div id="board"></div></div>
-    <div class="actions">
-      <button id="quick-identify" type="button" disabled>本地快速识别</button>
-      <button id="reload" type="button">重新读取 PCB</button>
-    </div>
+    <button id="reload" type="button">重新读取 PCB</button>
   </header>
   <main>
     <div id="status" role="status" aria-live="polite"></div>
     <form id="identify-remote" class="impedance-card" hidden>
       <p id="identify-destination" class="field-note"></p>
+      <p id="identify-status" class="field-note" role="status" aria-live="polite" hidden></p>
       <div class="hdmi-select">
         <label id="identify-key-field">API Key（留空使用本机模型）<input id="identify-key" type="password" autocomplete="off" spellcheck="false"></label>
         <button id="identify-run" class="primary" type="submit">用所选 AI 识别</button>
