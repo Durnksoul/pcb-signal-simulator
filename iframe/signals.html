@@ -17,8 +17,9 @@
     <form id="identify-remote" class="impedance-card" hidden>
       <p id="identify-destination" class="field-note"></p>
       <div class="hdmi-select">
-        <label>API Key（留空使用本机模型）<input id="identify-key" type="password" autocomplete="off" spellcheck="false"></label>
+        <label id="identify-key-field">API Key（留空使用本机模型）<input id="identify-key" type="password" autocomplete="off" spellcheck="false"></label>
         <button id="identify-run" class="primary" type="submit">用所选 AI 识别</button>
+        <button id="identify-selection" type="submit" hidden>只识别选中的网络</button>
       </div>
     </form>
     <form id="signal-form" class="impedance-card">

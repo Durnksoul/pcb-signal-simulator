@@ -1,14 +1,18 @@
 const key = 'signal-simulation.local-ai'
+export const codexBridge = { base: 'http://127.0.0.1:33784/v1', header: 'X-PCB-Codex', autoModel: 'auto', timeoutMs: 180000 }
+export const explanationInstructions = '你是 PCB 信号完整性结果解读助手。解释给定的板内仿真数值，保持工程筛查结论并明确适用范围。用简短中文回答，避免推测未提供的数据。'
 const providers = {
   lmstudio: { base: 'http://127.0.0.1:1234/v1', models: '/models', chat: '/chat/completions' },
   ollama: { base: 'http://127.0.0.1:11434', models: '/api/tags', chat: '/api/chat' },
   openai: { base: 'https://api.openai.com/v1', models: '/models', chat: '/chat/completions', remote: true },
   responses: { base: 'https://api.openai.com/v1', models: '/models', chat: '/responses', remote: true },
   claude: { base: 'https://api.anthropic.com/v1', models: '/models', chat: '/messages', remote: true },
+  codex: { base: codexBridge.base, models: '/models', chat: '/pcb' },
 }
 
 export const defaultBase = provider => providers[provider]?.base || ''
 export const usesApiKey = provider => providers[provider]?.remote === true
+export const needsModelConsent = provider => usesApiKey(provider) || provider === 'codex'
 const localProviders = ['lmstudio', 'ollama']
 const isLocal = provider => localProviders.includes(provider)
 const localOllamaTag = name => typeof name === 'string' && !/(?:^|[/:._-])cloud(?:$|[/:._-])/i.test(name)
@@ -20,6 +24,8 @@ function normalize(config) {
   if (config?.provider === 'off') return { provider: 'off', base: '', model: '' }
   if (!config || !Object.hasOwn(providers, config.provider)) return { provider: 'auto', base: '', model: '' }
   const { provider } = config
+  if (provider === 'codex') return { provider, base: codexBridge.base,
+    model: String(config.model || codexBridge.autoModel).trim() || codexBridge.autoModel }
   const preset = providers[provider]
   const legacyBase = preset.remote || !config.port ? preset.base : preset.base.replace(/:\d+/, `:${Number(config.port)}`)
   let url
@@ -80,6 +86,7 @@ export async function saveModelConfig(api, config) {
 async function request(api, config, path, apiKey, payload) {
   const data = payload === undefined ? undefined : JSON.stringify(payload)
   const headers = data === undefined ? {} : { 'Content-Type': 'application/json' }
+  if (config.provider === 'codex') headers[codexBridge.header] = '1'
   if (usesApiKey(config.provider)) {
     const credential = String(apiKey || '').trim()
     if (!credential || /[\r\n]/.test(credential)) throw new Error('请填写有效的 API Key。')
@@ -96,9 +103,15 @@ async function request(api, config, path, apiKey, payload) {
     response = await api.sys_ClientUrl.request(config.base + path,
       data === undefined ? 'GET' : 'POST', data, { headers })
   } catch {
-    throw new Error('连接 API 失败。请检查地址、扩展的外部交互权限及 API 的跨域设置。')
+    throw new Error(config.provider === 'codex' ?
+      '连接本机 Codex 桥接失败。请先运行 npm run codex:bridge，并允许扩展外部交互。' :
+      '连接 API 失败。请检查地址、扩展的外部交互权限及 API 的跨域设置。')
   }
   if (!response?.ok) {
+    if (config.provider === 'codex') {
+      const body = await response?.json().catch(() => undefined)
+      throw new Error(body?.error || '本机 Codex 桥接请求失败。请在 AI 模型设置中检查连接。')
+    }
     const notes = { 401: '请检查 API Key', 403: '请检查密钥或模型权限', 404: '请检查 API 基础地址或模型 ID', 429: '已达到限流或额度上限' }
     const hint = notes[response?.status]
     throw new Error(`API 请求失败${response?.status ? `（HTTP ${response.status}）` : ''}${hint ? `，${hint}` : ''}。`)
@@ -108,6 +121,10 @@ async function request(api, config, path, apiKey, payload) {
   } catch {
     throw new Error('API 返回了无法读取的 JSON。')
   }
+}
+
+export function connectCodex(api) {
+  return request(api, normalize({ provider: 'codex' }), '/login', undefined, {})
 }
 
 export async function listModels(api, config, apiKey) {
@@ -132,7 +149,7 @@ export async function listModels(api, config, apiKey) {
   return [...new Set(models)].sort()
 }
 
-async function askModel(api, config, system, input, apiKey, maxTokens) {
+async function askModel(api, config, system, input, apiKey, maxTokens, task) {
   const selected = normalize(config)
   if (!Object.hasOwn(providers, selected.provider) || !selected.model) throw new Error('请先在「AI 模型」菜单选择并保存模型。')
   if (!isTextModel(selected.model)) throw new Error('请选择能生成文本的对话模型。')
@@ -140,8 +157,12 @@ async function askModel(api, config, system, input, apiKey, maxTokens) {
   const messages = [{ role: 'system', content: system }, { role: 'user', content: input }]
   const common = { model: selected.model, stream: false }
   const path = providers[selected.provider].chat
-  let content
-  if (selected.provider === 'claude') {
+  let content, cached
+  if (selected.provider === 'codex') {
+    const data = await request(api, selected, path, undefined, { model: selected.model, task, input })
+    content = data.text
+    cached = data.cached === true
+  } else if (selected.provider === 'claude') {
     const data = await request(api, selected, path, apiKey, { ...common, system, messages: messages.slice(1), max_tokens: maxTokens })
     content = data.content?.filter(block => block.type === 'text').map(block => block.text).join('\n')
   } else if (selected.provider === 'responses') {
@@ -158,14 +179,16 @@ async function askModel(api, config, system, input, apiKey, maxTokens) {
     content = data.choices?.[0]?.message?.content
   }
   if (typeof content !== 'string' || !content.trim()) throw new Error('所选模型没有返回有效文本。')
-  return content.trim()
+  return { text: content.trim(), ...(cached ? { cached: true } : {}) }
 }
 
 async function useSelectedModel(api, config, apiKey, perform) {
   const choice = normalize(config)
   if (choice.provider === 'off') throw new Error('AI 已关闭。请在「AI 模型」菜单启用。')
-  const run = async selected => ({ model: selected.model, provider: selected.provider, text: await perform(selected) })
-  if (isLocal(choice.provider) || (usesApiKey(choice.provider) && String(apiKey || '').trim())) {
+  const run = async selected => ({ model: selected.provider === 'codex' ?
+    selected.model === codexBridge.autoModel ? 'Codex 默认模型' : `Codex · ${selected.model}` : selected.model,
+    provider: selected.provider, ...await perform(selected) })
+  if (isLocal(choice.provider) || choice.provider === 'codex' || (usesApiKey(choice.provider) && String(apiKey || '').trim())) {
     return run(choice)
   }
   const { profiles, lastLocal } = await getModelProfiles(api)
@@ -187,14 +210,14 @@ async function useSelectedModel(api, config, apiKey, perform) {
 }
 
 export async function explainResult(api, config, report, apiKey) {
-  const system = '你是 PCB 信号完整性结果解读助手。解释给定的板内仿真数值，保持工程筛查结论并明确适用范围。用简短中文回答，避免推测未提供的数据。'
-  return (await askModel(api, config, system, JSON.stringify(report), apiKey, 1500)).slice(0, 3000)
+  const { text } = await askModel(api, config, explanationInstructions, JSON.stringify(report), apiKey, 1500, 'explain')
+  return text.slice(0, 3000)
 }
 
 export function explainWithFallback(api, config, report, apiKey) {
-  return useSelectedModel(api, config, apiKey, selected => explainResult(api, selected, report, apiKey))
+  return useSelectedModel(api, config, apiKey, async selected => ({ text: await explainResult(api, selected, report, apiKey) }))
 }
 
 export function identifyWithFallback(api, config, system, input, apiKey) {
-  return useSelectedModel(api, config, apiKey, selected => askModel(api, selected, system, input, apiKey, 6000))
+  return useSelectedModel(api, config, apiKey, selected => askModel(api, selected, system, input, apiKey, 6000, 'identify'))
 }

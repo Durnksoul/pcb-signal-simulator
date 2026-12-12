@@ -3,7 +3,7 @@
   "uuid": "4e795ff631e04cc2b7ea8e84c1fd8e6f",
   "displayName": "PCB信号仿真",
   "description": "AI 识别 PCB 高速信号，统一分档初筛 HDMI、USB、MIPI、LVDS、DP、PCIe、SATA 和以太网",
-  "version": "0.7.0",
+  "version": "0.8.1",
   "publisher": "soul",
   "engines": { "eda": ">=4.1.105 <5.0.0" },
   "categories": "PCB",

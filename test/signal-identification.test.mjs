@@ -3,6 +3,7 @@ import test from 'node:test'
 import { buildSignal, identificationInput, identifySignals, loadSignalInventory, readIdentifiedSignals } from '../src/signal-identification.mjs'
 import { simulateSignal } from '../src/signal-channel.mjs'
 import { resolveSignalMode } from '../src/signal-modes.mjs'
+import { run } from '../cli/eda-tools.mjs'
 
 const board = { uuid: 'fixture-board', parentProjectUuid: 'fixture-project' }
 const components = {
@@ -66,6 +67,27 @@ test('the model cannot invent nets or mispair known USB nets', async () => {
   assert.throws(() => readIdentifiedSignals(inventory, names, hints, 'unstructured answer'), /无法|没有返回/)
 })
 
+test('desktop model selections are verified by current board and net names', async () => {
+  const api = fixture()
+  const { board: target } = await run(api, { operation: 'inventory' })
+  const result = await run(api, { operation: 'verify-signals', boardId: target.id, signals: [
+    ['dphy', 'BOARD_20', 'BOARD_21', 'data'],
+    ['usb2', 'USB2_HOST1_DP', 'BOARD_21', 'data'],
+    ['pcie', 'PCIE_RXP', 'PCIE_RXN', 'data'],
+    ['rgmii', 'BOARD_20', 'nonexistent', 'data'],
+  ] })
+  assert.deepEqual(result.candidates.map(item => item.nets), [['BOARD_20', 'BOARD_21']])
+  assert.equal(result.skipped, 3)
+  await assert.rejects(run(api, { operation: 'verify-signals', boardId: 'other-board', signals: [] }), /PCB 已切换/)
+  await assert.rejects(run(api, { operation: 'analyze-signal', boardId: target.id,
+    selection: ['usb2', 'USB2_HOST1_DP', 'BOARD_21', 'data'] }), /未通过/)
+  const answer = await run(api, { operation: 'analyze-signal', boardId: target.id,
+    selection: ['dphy', 'BOARD_20', 'BOARD_21', 'data'], mode: 'ALL' })
+  assert.deepEqual(answer.candidate.nets, ['BOARD_20', 'BOARD_21'])
+  assert.equal(answer.modes.length, 8)
+  assert.ok(answer.modes.every(item => item.decision === 'unknown' && item.detail))
+})
+
 test('manual entry remains usable without routes or a model', async () => {
   const api = fixture()
   api.pcb_PrimitiveArc.getAll = async () => { throw new Error('API unavailable') }
@@ -101,6 +123,45 @@ test('selected remote formats send recognition to their own endpoints', async ()
       model: 'fixture-model' }, 'fixture-key')
     assert.deepEqual(detected, { candidates: [], skipped: 0, model: 'fixture-model' })
   }
+})
+
+test('the extension uses the selected Codex login bridge and verifies the returned PCB pair', async () => {
+  const api = fixture()
+  const inventory = await loadSignalInventory(api)
+  let invoked = false
+  api.sys_ClientUrl = { request: async (url, method, body, { headers }) => {
+    invoked = true
+    assert.equal(url, 'http://127.0.0.1:33784/v1/pcb')
+    assert.equal(method, 'POST')
+    assert.equal(headers['X-PCB-Codex'], '1')
+    assert.equal(headers.Authorization, undefined)
+    const request = JSON.parse(body)
+    assert.equal(request.task, 'identify')
+    assert.equal(request.model, 'auto')
+    const rows = JSON.parse(request.input).nets
+    const p = rows.find(row => row[1] === 'USB2_HOST1_DP')[0]
+    const n = rows.find(row => row[1] === 'USB2_HOST1_DM')[0]
+    return { ok: true, json: async () => ({ cached: true, text: JSON.stringify({ signals: [
+      ['usb2', p, n, 'data'], ['usb2', n, p, 'data'],
+    ] }) }) }
+  } }
+  const result = await identifySignals(api, inventory, { provider: 'codex', base: 'https://other.invalid' }, '')
+  assert.ok(invoked)
+  assert.equal(result.model, 'Codex 默认模型')
+  assert.equal(result.cached, true)
+  assert.equal(result.skipped, 1)
+  assert.deepEqual(result.candidates.map(item => item.nets), [['USB2_HOST1_DP', 'USB2_HOST1_DM']])
+})
+
+test('selected-only recognition sends the selected conductor and its known partner', async () => {
+  const inventory = await loadSignalInventory(fixture())
+  const selected = identificationInput(inventory, { selectedOnly: true })
+  assert.deepEqual(selected.names, ['USB2_HOST1_DM', 'USB2_HOST1_DP'])
+  assert.deepEqual(selected.hints, [['usb2', 2, 1]])
+  assert.ok(selected.input.length < identificationInput(inventory).input.length)
+  const withoutPairHint = identificationInput({ ...inventory, selected: ['BOARD_20', 'BOARD_21'] }, { selectedOnly: true })
+  assert.deepEqual(withoutPairHint.names, ['BOARD_20', 'BOARD_21'])
+  assert.match(withoutPairHint.input, /CSI_D0_P/)
 })
 
 test('blank API key uses loopback without contacting the configured remote host', async () => {

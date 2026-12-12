@@ -12,10 +12,11 @@
   <main>
     <form id="model-form" class="impedance-card">
       <fieldset id="model-fields">
-        <legend>结果解读</legend>
+        <legend>识别与结果解读</legend>
         <div class="field-grid">
           <label>API 格式<select id="provider">
             <option value="auto">自动使用本机 AI</option>
+            <option value="codex">Codex（ChatGPT 账号）</option>
             <option value="off">关闭 AI</option>
             <optgroup label="联网 API">
               <option value="openai">OpenAI 兼容（Chat Completions）</option>
@@ -32,7 +33,11 @@
           <label id="api-key-field" hidden>API Key（用于读取列表）<input id="api-key" type="password" autocomplete="off" spellcheck="false"></label>
         </div>
         <p id="api-note" class="field-note">仿真由内置 PCB 求解器运行，所选 AI 可解读数值和结论。</p>
-        <div class="actions"><button id="list" type="button">读取模型列表</button><button class="primary" type="submit">保存选择</button></div>
+        <div class="actions">
+          <button id="codex-connect" type="button" hidden>连接 Codex 账号</button>
+          <button id="list" type="button">读取模型列表</button>
+          <button class="primary" type="submit">保存选择</button>
+        </div>
       </fieldset>
     </form>
     <p id="status" role="status" aria-live="polite"></p>

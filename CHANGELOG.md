@@ -1,5 +1,25 @@
 # 版本记录 · Changelog
 
+## v0.8.1
+
+- **缩小 Codex 识别范围**。可只识别 PCB 上已选中的走线。网名能明确配对时，自动补上差分对另一侧。返回结果仍通过当前 PCB 网表核对。
+- **复用识别结果**。本机桥接运行期间，同一模型收到完全相同的识别输入时，直接复用缓存。切换仿真档位继续由本地求解器计算。
+- **Scoped recognition and caching**. Recognize selected routed nets and their known partners, or reuse a previous result for identical input and model while the bridge is running.
+
+## v0.8.0
+
+- **扩展内接入 Codex**。在「AI 模型」选择 Codex 并连接 ChatGPT 账号后，从嘉立创扩展内发起信号识别。返回结果仍通过当前 PCB 网表校验。HDMI 仿真摘要也可交给 Codex 解读。
+- **本机桥接**。使用预装的官方 Codex 程序和它的登录状态。扩展只发送待识别的网表摘要或待解读的仿真摘要。README 提供双语启动和账号连接说明。
+
+- 桌面 Codex 可使用已登录的 ChatGPT 账号识别当前 PCB 的高速信号。嘉立创官方 CLI 增加 `verify-signals`，并支持按已核对的网名进行分档初筛。核对和初筛都可校验 PCB 标识。
+- 增加 `npm run build:cli`、Codex 项目指引和双语接入说明。
+- Codex desktop can read the active PCB via the official JLCEDA CLI. New CLI operations verify model-proposed net selections and screen their presets. Added a CLI-only build and bilingual setup instructions.
+- The extension can use Codex directly for signal recognition and HDMI report interpretation through a loopback bridge. Official Codex handles the ChatGPT account sign-in.
+
+验证记录。15 项离线测试通过。用嘉立创 EDA 专业版 4.1.128 的编辑器 API 跑通扩展同款 Codex 识别链路，当前实板的整板请求约 148 秒完成，并将识别出的 USB 2.0 差分对送入 480 Mb/s 初筛。验证了本机已有的 ChatGPT 登录状态，客户端安装界面与扩展市场本次未实测。
+
+Fifteen offline tests passed. The extension's recognition path was exercised through the JLCEDA Pro 4.1.128 editor API with an existing ChatGPT sign-in. The live board request completed in about 148 seconds and the recognized USB 2.0 pair proceeded to 480 Mb/s screening. Client installation and the Extension Manager were outside this run.
+
 ## v0.7.0
 
 - **回流开口和换层入模**。根据实际叠层、参考层、覆铜边缘、避空和回流过孔估算典型与保守的信号。报告列出主线和支线的回流开口长度，以及无法确认的部分。

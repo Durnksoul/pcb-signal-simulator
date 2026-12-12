@@ -3,7 +3,7 @@ import { exportHdmiSpice, simulateHdmi } from './hdmi-channel.mjs'
 import { layerName } from './microstrip.mjs'
 import { commonRefreshRates, hdmiComparisonModes, hdmiPortDecision, resolutions, resolveHdmiMode, tmdsUnavailable } from './hdmi-mode.mjs'
 import { signalVerdicts } from './signal-channel.mjs'
-import { explainWithFallback, getModelConfig, usesApiKey } from './ai-models.mjs'
+import { explainWithFallback, getModelConfig, needsModelConsent, usesApiKey } from './ai-models.mjs'
 
 const get = id => document.getElementById('hdmi-' + id)
 const report = get('report')
@@ -370,14 +370,16 @@ get('ai-review').addEventListener('click', async () => {
   try {
     const config = await getModelConfig(eda)
     if (active !== shown) return
-    if (!usesApiKey(config.provider)) {
+    if (!needsModelConsent(config.provider)) {
       await review(shown, config)
       return
     }
     remoteReview = { shown, config }
-    get('review-destination').textContent = `填写密钥后，摘要将发送到 ${new URL(config.base).host} 的 ${config.model}。留空使用本机模型。`
+    get('review-key-field').hidden = !usesApiKey(config.provider)
+    get('review-destination').textContent = config.provider === 'codex' ? '本次仿真摘要将发送给 Codex 解读。' :
+      `填写密钥后，摘要将发送到 ${new URL(config.base).host} 的 ${config.model}。留空使用本机模型。`
     get('remote-review').hidden = false
-    get('review-key').focus()
+    get(usesApiKey(config.provider) ? 'review-key' : 'review-submit').focus()
   } catch (error) {
     if (active === shown) get('action-result').textContent = String(error?.message || error)
   } finally {

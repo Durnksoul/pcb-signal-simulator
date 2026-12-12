@@ -1,4 +1,4 @@
-import { getModelConfig, usesApiKey } from './ai-models.mjs'
+import { codexBridge, getModelConfig, needsModelConsent, usesApiKey } from './ai-models.mjs'
 import { hdmiPairs } from './hdmi-layout.mjs'
 import { setHdmiSelection } from './hdmi-app.mjs'
 import { readSignalLayout } from './signal-layout.mjs'
@@ -24,6 +24,7 @@ function busy(value) {
   get('signal-fields').disabled = value || !candidates().length
   get('manual-fields').disabled = value || !snapshot
   get('identify-key').disabled = get('identify-run').disabled = value
+  get('identify-selection').disabled = value || !snapshot?.selected.length
 }
 
 function status(text, error = false) {
@@ -130,11 +131,17 @@ async function refresh() {
     showCandidates()
     if (snapshot.routingError) throw new Error(snapshot.routingError)
     const config = await getModelConfig(eda)
-    if (usesApiKey(config.provider)) {
+    if (needsModelConsent(config.provider)) {
+      const codex = config.provider === 'codex'
       remoteConfig = config
-      get('identify-destination').textContent = `联网识别会把网名、器件位号、部分型号和引脚关系发送给 ${new URL(config.base).host} 的 ${config.model}。`
+      get('identify-key-field').hidden = !usesApiKey(config.provider)
+      get('identify-selection').hidden = !codex
+      get('identify-run').textContent = codex ? '用 Codex 识别' : '用所选 AI 识别'
+      get('identify-destination').textContent = codex ?
+        'Codex 会接收待识别的网名、器件位号、部分型号和引脚关系。只测一组时，可在打开面板前先选中走线。' :
+        `联网识别会把网名、器件位号、部分型号和引脚关系发送给 ${new URL(config.base).host} 的 ${config.model}。`
       get('identify-remote').hidden = false
-      status('请确认使用已选模型，或留空改用本机模型。')
+      status(codex ? '点击「用 Codex 识别」开始。' : '请确认使用已选模型，或留空改用本机模型。')
     } else if (config.provider === 'off') status('AI 已关闭。可在「AI 模型」菜单启用，或手动添加。')
     else await runIdentification(config)
   } catch (error) {
@@ -145,24 +152,27 @@ async function refresh() {
   }
 }
 
-async function runIdentification(config, credential) {
+async function runIdentification(config, credential, selectedOnly = false) {
   const current = snapshot
   if (!current) return
   let deadline
   busy(true)
-  status('正在识别当前 PCB 的已布线高速信号…')
+  status(selectedOnly ? 'Codex 正在识别选中的网络…' :
+    config.provider === 'codex' ? 'Codex 正在识别当前 PCB 的已布线高速信号…' : '正在识别当前 PCB 的已布线高速信号…')
   try {
     const detected = await Promise.race([
-      identifySignals(eda, current, config, credential),
+      identifySignals(eda, current, config, credential, { selectedOnly }),
       new Promise((_, reject) => {
-        deadline = setTimeout(() => reject(new Error('等待模型识别超时。可重试或手动添加。')), 90000)
+        deadline = setTimeout(() => reject(new Error('等待模型识别超时。可重试或手动添加。')),
+          config.provider === 'codex' ? codexBridge.timeoutMs + 15000 : 90000)
       }),
     ])
     if (snapshot !== current) return
     aiCandidates = detected.candidates
     showCandidates(signal.value)
     const note = detected.skipped ? `另有 ${detected.skipped} 条模型建议未通过网表核对。` : ''
-    status(aiCandidates.length ? `${detected.model} 识别到 ${aiCandidates.length} 条信号。${note}` :
+    const source = detected.cached ? '复用本机上次的 Codex 识别结果，未发起新请求。' : ''
+    status(aiCandidates.length ? `${source}${detected.model} 识别到 ${aiCandidates.length} 条信号。${note}` :
       'AI 没有识别到可核对的已布线高速信号。可手动添加。' + note)
   } catch (error) {
     status(String(error?.message || error), true)
@@ -372,7 +382,7 @@ get('identify-remote').addEventListener('submit', event => {
   if (!remoteConfig) return
   const credential = get('identify-key').value
   get('identify-key').value = ''
-  void runIdentification(remoteConfig, credential)
+  void runIdentification(remoteConfig, credential, event.submitter?.id === 'identify-selection')
 })
 get('manual-protocol').replaceChildren(...Object.entries(protocolLabels).map(([id, label]) => option(id, label)))
 get('manual-protocol').value = 'usb2'
