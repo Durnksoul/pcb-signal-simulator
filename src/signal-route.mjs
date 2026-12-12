@@ -90,7 +90,8 @@ export function readCopperPath(side, refs, parts, sink) {
     const { hit, track } = best
     const node = nodeAt(track.a.layer, hit.point)
     if (node !== track.a && node !== track.b) track.split.push({ f: hit.f, node })
-    node.pads.push({ ref, pin, layer: node.layer, load, esd })
+    const open = sink?.ref === ref && sink.openPin === pin
+    node.pads.push({ ref, pin, layer: node.layer, load, esd, open })
   }
   for (const { a, b, width, split } of tracks) {
     let from = a
@@ -106,12 +107,15 @@ export function readCopperPath(side, refs, parts, sink) {
     if (nearest) join(nearest, via, { width: nearest.edges[0].width })
   }
   const live = nodes.filter(node => node.edges.length)
-  const terminals = live.flatMap(node => node.pads.filter(pad => pad.ref && !pad.load && !pad.esd &&
+  if (sink?.openPin && !live.some(node => node.pads.some(pad => pad.open))) {
+    throw new Error(`${side.net} 找不到已接入铜线的 Type-C 悬空焊盘 ${sink.ref}:${sink.openPin}。`)
+  }
+  const terminals = live.flatMap(node => node.pads.filter(pad => pad.ref && !pad.load && !pad.esd && !pad.open &&
     (node.edges.length === 1 || sink?.ref === pad.ref && sink.pin === pad.pin)).map(pad => ({ node, pad })))
   if (terminals.length !== 2) throw new Error(`${side.net} 无法对应到两个端点焊盘（找到 ${terminals.length} 个）。`)
   if (sink) {
     const i = terminals.findIndex(({ pad }) => pad.ref === sink.ref && pad.pin === sink.pin)
-    if (i < 0) throw new Error(`${side.net} 找不到 HDMI 接口的对应焊盘。`)
+    if (i < 0) throw new Error(`${side.net} 找不到接口焊盘 ${sink.ref}:${sink.pin}。`)
     if (i === 0) terminals.reverse()
   }
   const [from, to] = terminals
@@ -137,12 +141,12 @@ export function readCopperPath(side, refs, parts, sink) {
   for (const node of path) {
     for (const pad of node.pads) {
       if (pad === from.pad || pad === to.pad) continue
-      if (pad.esd || pad.load) node.marks.push({ ref: pad.ref, esd: pad.esd, load: pad.load, lines: [] })
+      if (pad.esd || pad.load || pad.open) node.marks.push({ ref: pad.ref, pin: pad.pin, open: pad.open, esd: pad.esd, load: pad.load, lines: [] })
       else extra.add(pad.ref || '未识别焊盘')
     }
     for (const edge of node.edges) {
       if (pathEdges.has(edge)) continue
-      node.marks.push(readStub(node, edge, side.net))
+      node.marks.push(readStub(node, edge, side.net, Boolean(sink?.openPin)))
     }
   }
   const steps = path.slice(1).map((end, i) => {
@@ -153,24 +157,30 @@ export function readCopperPath(side, refs, parts, sink) {
   return { terminals: terminals.map(item => item.pad), steps, extra: [...extra] }
 }
 
-function readStub(start, first, net) {
+function readStub(start, first, net, allowConnectorVia) {
   const lines = []
   let node = start, edge = first
   while (edge) {
-    if (edge.via) throw new Error(`${net} 的支线含换层过孔，缺少支线模型。`)
     const end = neighbor(edge, node)
-    lines.push({ layer: edge.layer, a: node.point, b: end.point, width: edge.width, length: edge.length })
+    if (edge.via) {
+      if (!allowConnectorVia) throw new Error(`${net} 的支线含换层过孔，缺少支线模型。`)
+      lines.push({ via: edge.via, fromLayer: node.layer, toLayer: end.layer })
+    } else lines.push({ layer: edge.layer, a: node.point, b: end.point, width: edge.width, length: edge.length })
     const next = end.edges.filter(item => item !== edge)
     if (next.length > 1 || next.length && end.pads.length || end.pads.length > 1 ||
-        end.pads.some(pad => !pad.esd && !pad.load)) {
+        end.pads.some(pad => !pad.esd && !pad.load && !pad.open)) {
       throw new Error(`${net} 的支线有多级分叉或未知终端，缺少对应模型。`)
     }
-    if (!next.length) return { ref: end.pads[0]?.ref ?? null, esd: end.pads[0]?.esd, load: end.pads[0]?.load, lines }
+    if (!next.length) {
+      const [pad] = end.pads
+      if (lines.some(line => line.via) && !pad?.open) throw new Error(`${net} 的换层支线无法对应到 Type-C 未使用焊盘。`)
+      return { ref: pad?.ref ?? null, pin: pad?.pin, open: pad?.open, esd: pad?.esd, load: pad?.load, lines }
+    }
     ;[node, edge] = [end, next[0]]
   }
 }
 
-export function collectSpanMarks(blocks, span, planes, sampleSpan) {
+export function collectSpanMarks(blocks, span, planes, sampleSpan, modelBranch) {
   return blocks.flatMap((block, leg) => {
     const seen = new Set()
     const length = block.reduce((total, step) => total + step.length, 0)
@@ -181,7 +191,7 @@ export function collectSpanMarks(blocks, span, planes, sampleSpan) {
       at += step.length
       return hits.filter(([, mark]) => !seen.has(mark) && seen.add(mark)).map(([position, mark]) => ({
         ...mark, leg, at: span.length * position / length,
-        branch: mark.lines.length ? sampleSpan([mark.lines], span.section, planes) : null,
+        branch: mark.lines.length ? (modelBranch ? modelBranch(mark.lines) : sampleSpan([mark.lines], span.section, planes)) : null,
       }))
     })
   })

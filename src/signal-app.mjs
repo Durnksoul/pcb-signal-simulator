@@ -10,6 +10,7 @@ import { buildSignal, findSignalsNeedingAi, identifyLocalSignals, identifySignal
 const get = id => document.getElementById(id)
 const protocol = get('protocol'), mode = get('mode'), signal = get('signal')
 const chart = get('chart'), kind = get('chart-kind')
+const chartOrientation = get('chart-orientation')
 const option = (value, label) => new Option(label, value)
 let snapshot, result
 let localCandidates = []
@@ -19,6 +20,9 @@ let remoteConfig, pendingKeyScope
 let foregroundBusy = false
 let identifying = false
 const format = (value, unit, decimals = 2) => Number.isFinite(value) ? `${value.toFixed(decimals)} ${unit}` : '未确认'
+const orientationLabel = side => side + ' 组插向'
+const orientationVerdict = side => orientationLabel(side.orientation) + ' ' + side.verdict
+const findingsFor = side => [...side.limits, ...side.problems, ...(side.conditions ?? [])]
 const candidates = () => [...new Map([...localCandidates, ...aiCandidates, ...manualCandidates]
   .map(item => [signalKey(item), item])).values()]
 const activeCandidate = () => candidates().find(item => signalKey(item) === signal.value)
@@ -283,8 +287,10 @@ async function compareModes() {
         if (!layout) throw new Error(reason)
         const answer = simulateSignal(layout, candidate, timing, false)
         row.insertCell().textContent = answer.verdict
-        row.insertCell().textContent = [...answer.limits, ...answer.problems, ...answer.conditions].join(' ') ||
-          `保守模型插损 ${format(answer.lossDb, 'dB')}${answer.eye ? '，眼宽 ' + format(answer.eye.width, 'UI') : ''}。`
+        const evidence = side => findingsFor(side).join(' ') ||
+          `保守模型插损 ${format(side.lossDb, 'dB')}${side.eye ? '，眼宽 ' + format(side.eye.width, 'UI') : ''}。`
+        row.insertCell().textContent = answer.orientations ?
+          answer.orientations.map(side => orientationVerdict(side) + '。' + evidence(side)).join(' ') : evidence(answer)
       } catch (error) {
         row.insertCell().textContent = signalVerdicts.unknown
         row.insertCell().textContent = String(error?.message || error)
@@ -299,7 +305,8 @@ function render(candidate, timing) {
   get('report').hidden = false
   get('verdict').textContent = result.verdict
   const ends = measured ? ` · ${result.endpoints.map(items => items.join(' / ')).join(' ↔ ')}` : ''
-  get('route').textContent = timing.label + ' · ' + candidate.nets.join(' / ') + ends
+  const displayed = measured && result.displayOrientation ? ' · 下表采用 ' + orientationLabel(result.displayOrientation) : ''
+  get('route').textContent = timing.label + ' · ' + candidate.nets.join(' / ') + ends + displayed
   const metrics = measured ? [
     ['走线长度', result.nLengthMm === null ? format(result.lengthMm, 'mm') :
       'P ' + format(result.pLengthMm, 'mm') + ' / N ' + format(result.nLengthMm, 'mm')],
@@ -310,7 +317,8 @@ function render(candidate, timing) {
     ['回流开口（主线 / 支线）', format(result.returnPath.openingMm, 'mm') + ' / ' + format(result.returnPath.branchOpeningMm, 'mm')],
     ...(result.vias.length ? [['最近回流过孔距离', result.vias.map(item => format(item.returnDistance, 'mm')).join(' / ')]] : []),
     ...(result.loading.length ? [['ESD / 支线', result.loading.map(item =>
-      `${item.ref ? item.ref + ' ' : ''}${item.model}${item.lengthMm ? ' ' + format(item.lengthMm, 'mm', 3) : ''}` +
+      `${[item.ref, item.pin, item.model].filter(Boolean).join(' ')}${item.lengthMm ? ' ' + format(item.lengthMm, 'mm', 3) : ''}` +
+      `${item.viaCount ? ' · ' + item.viaCount + ' 个换层过孔' : ''}` +
       `${item.capacitancePf ? ' · ' + format(item.capacitancePf, 'pF') : ''}（距输入 ${format(item.at, 'mm')}）`).join('；')]] : []),
     ['传播时延', format(result.delayPs, 'ps')],
     ...(result.skewPs === null ? [] : [['P/N 时延差', format(result.skewPs, 'ps')]]),
@@ -328,7 +336,12 @@ function render(candidate, timing) {
     row.insertCell().textContent = value
     return row
   }))
-  get('findings').replaceChildren(...[...result.limits, ...result.problems, ...(result.conditions ?? [])].map(text => {
+  const findings = result.orientations ? result.orientations.flatMap(side => {
+    const branches = side.loading?.filter(item => item.pin) ?? []
+    const open = branches.map(item => `${item.pin} 开路 ${format(item.lengthMm, 'mm')}（${item.viaCount} 个换层过孔）`)
+    return [orientationVerdict(side) + '。' + (open.length ? open.join('、') + '。' : ''), ...findingsFor(side)]
+  }) : findingsFor(result)
+  get('findings').replaceChildren(...findings.map(text => {
     const item = document.createElement('li')
     item.textContent = text
     return item
@@ -342,6 +355,10 @@ function render(candidate, timing) {
   get('scope').textContent = notes.join(' ')
   get('plots').hidden = !measured
   if (measured) {
+    get('chart-orientation-field').hidden = !result.alternatePlot
+    chartOrientation.replaceChildren(...[result.displayOrientation, result.alternatePlot?.orientation].filter(Boolean)
+      .sort().map(side => option(side, orientationLabel(side))))
+    chartOrientation.value = result.displayOrientation ?? ''
     kind.replaceChildren(...[
       ...(result.eye ? [['eye', '归一化眼图']] : []),
       ['z', '沿程阻抗'], ['s21', '插入损耗'], ['s11', '反射'],
@@ -353,11 +370,12 @@ function render(candidate, timing) {
 
 function draw() {
   if (!result?.sweep || get('plots').hidden) return
+  const plot = result.alternatePlot && chartOrientation.value === result.alternatePlot.orientation ? result.alternatePlot : result
   const hints = {
-    eye: `横轴为 2 UI。纵轴为归一化摆幅，假设驱动上升沿 ${format(result.risePs, 'ps', 0)}。`,
-    z: `横轴为走线距离 0–${format(result.lengthMm, 'mm')}。空白处缺少确认的参考地。`,
-    s21: `横轴为 ${format(result.sweepStartMHz, 'MHz')} 到 ${format(result.sweepEndMHz, 'MHz')}（对数）。纵轴为 dB。`,
-    s11: `横轴为 ${format(result.sweepStartMHz, 'MHz')} 到 ${format(result.sweepEndMHz, 'MHz')}（对数）。纵轴为 dB。`,
+    eye: `横轴为 2 UI。纵轴为归一化摆幅，假设驱动上升沿 ${format(plot.risePs, 'ps', 0)}。`,
+    z: `横轴为走线距离 0–${format(plot.lengthMm, 'mm')}。空白处缺少确认的参考地。`,
+    s21: `横轴为 ${format(plot.sweepStartMHz, 'MHz')} 到 ${format(plot.sweepEndMHz, 'MHz')}（对数）。纵轴为 dB。`,
+    s11: `横轴为 ${format(plot.sweepStartMHz, 'MHz')} 到 ${format(plot.sweepEndMHz, 'MHz')}（对数）。纵轴为 dB。`,
   }
   const key = kind.value
   const title = kind.selectedOptions[0].textContent
@@ -372,7 +390,7 @@ function draw() {
   ctx.scale(dpi, dpi)
   const left = 44, right = w - 12, top = 14, bottom = h - 15
   const css = getComputedStyle(document.documentElement)
-  const limit = key === 'z' ? Math.max(result.targetOhms * 1.5, ...result.sections.map(item => item.ohms ?? 0)) : 0
+  const limit = key === 'z' ? Math.max(plot.targetOhms * 1.5, ...plot.sections.map(item => item.ohms ?? 0)) : 0
   const [min, max] = key === 'eye' ? [-1.4, 1.4] : key === 'z' ? [0, Math.ceil(limit / 50) * 50] :
     key === 's21' ? [-30, 0] : [-60, 0]
   const x = fraction => left + fraction * (right - left)
@@ -395,19 +413,20 @@ function draw() {
   ctx.strokeStyle = css.getPropertyValue('--accent')
   if (key === 'eye') {
     ctx.globalAlpha = 0.18
-    for (const trace of result.eye.traces) polyline(trace.map((value, i) => [i / (trace.length - 1), value]))
+    for (const trace of plot.eye.traces) polyline(trace.map((value, i) => [i / (trace.length - 1), value]))
     ctx.globalAlpha = 1
   } else if (key === 'z') {
-    for (const item of result.sections) if (item.ohms !== null) polyline([
-      [item.startMm / result.lengthMm, item.ohms],
-      [(item.startMm + item.lengthMm) / result.lengthMm, item.ohms],
+    for (const item of plot.sections) if (item.ohms !== null) polyline([
+      [item.startMm / plot.lengthMm, item.ohms],
+      [(item.startMm + item.lengthMm) / plot.lengthMm, item.ohms],
     ])
-  } else polyline(result.sweep.map((sample, i) => [i / (result.sweep.length - 1), sample[key]]))
+  } else polyline(plot.sweep.map((sample, i) => [i / (plot.sweep.length - 1), sample[key]]))
 }
 
 get('reload').addEventListener('click', refresh)
 get('signal-form').addEventListener('submit', analyze)
 get('compare-modes').addEventListener('click', compareModes)
+chartOrientation.addEventListener('change', draw)
 protocol.addEventListener('change', () => updateProtocol())
 mode.addEventListener('change', updateMode)
 signal.addEventListener('change', () => updateSignal())

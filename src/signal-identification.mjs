@@ -1,6 +1,6 @@
 import { currentBoard, readPcbSnapshot } from './pcb-board.mjs'
 import { hdmiPairs } from './hdmi-layout.mjs'
-import { classifySignals } from './signal-nets.mjs'
+import { classifySignals, usb2TypeCPorts } from './signal-nets.mjs'
 import { signalProtocols } from './signal-modes.mjs'
 import { identifyWithFallback } from './ai-models.mjs'
 
@@ -42,7 +42,7 @@ export async function loadSignalInventory(api) {
     routingError = '无法核对当前 PCB 的已布线网络。可手动添加，或在支持这些 API 的嘉立创专业版中重试。'
   }
   await currentBoard(api, snapshot.board)
-  return { ...snapshot, pinsByNet, partsByRef, routed, routingError, knownHdmi }
+  return { ...snapshot, pinsByNet, partsByRef, routed, routingError, knownHdmi, usb2Ports: usb2TypeCPorts(snapshot.components) }
 }
 
 function ends(inventory, net) {
@@ -72,6 +72,14 @@ export function buildSignal(inventory, { protocol, p, n, role, connector }, sour
   const candidate = { protocol, id: p, nets, endpoints, reserved, shared, source,
     role: protocol === 'rgmii' && role === 'reference' ? 'reference' :
       clockProtocols.has(protocol) && role === 'clock' ? 'clock' : 'data' }
+  if (protocol === 'usb2') {
+    const ports = inventory.usb2Ports.filter(port => port.nets.includes(p) || port.nets.includes(n))
+    const matching = ports.filter(port => port.nets[0] === p && port.nets[1] === n)
+    if (ports.length && !matching.length) throw new Error('Type-C 的 P/N 与 A6/A7 引脚映射不一致。')
+    if (ports.length === 1) {
+      return { ...candidate, typeC: matching[0].ref }
+    }
+  }
   if (protocol !== 'hdmi') return candidate
 
   const options = source === 'manual' ? possibleHdmiEndpoints(inventory, p, n) :

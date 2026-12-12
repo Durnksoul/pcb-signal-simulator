@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { localizedLoads, returnCoverage } from '../src/channel-discontinuities.mjs'
+import { channelCases, localizedLoads, returnCoverage } from '../src/channel-discontinuities.mjs'
 import { esdModel, routeConditions } from '../src/signal-components.mjs'
 import { collectSpanMarks, readCopperPath } from '../src/signal-route.mjs'
 import { sampleSpan } from '../src/hdmi-layout.mjs'
 import { hdmiPortDecision } from '../src/hdmi-mode.mjs'
-import { transfer } from '../src/hdmi-channel.mjs'
+import { prepare, transfer } from '../src/hdmi-channel.mjs'
 import { resolveSignalMode } from '../src/signal-modes.mjs'
 import { simulateSignal } from '../src/signal-channel.mjs'
 
@@ -39,6 +39,55 @@ test('coincident copper within tolerance is a shared trace and does not create a
   const route = readCopperPath(side, { source: 'U1', sink: 'L1' }, new Map())
   assert.equal(route.steps.length, 3)
   assert.ok(route.steps.every(step => !step.startMarks.length && !step.endMarks.length))
+})
+
+test('the Type-C unused pin is an open stub in either orientation, including its through via', () => {
+  const side = { net: 'D+', lines: [line(1, [0, 0], [100, 0]), line(1, [100, 0], [150, 0]),
+    line(2, [100, 0], [140, 0])], vias: [{ point: [100, 0], d: 16, hole: 8 }],
+    pads: [pad('source', 1, 0, 0), { ...pad('sink', 1, 150, 0), num: 'A6' },
+      { ...pad('sink', 2, 140, 0), num: 'B6' }] }
+  const refs = { source: 'M1', sink: 'USB6' }
+  const parts = new Map()
+  const a = readCopperPath(side, refs, parts, { ref: 'USB6', pin: 'A6', openPin: 'B6' })
+  const b = readCopperPath(side, refs, parts, { ref: 'USB6', pin: 'B6', openPin: 'A6' })
+  const [aStub] = a.steps[0].endMarks
+  const [bStub] = b.steps[0].endMarks
+  assert.deepEqual(a.terminals.map(item => item.pin), ['1', 'A6'])
+  assert.deepEqual(b.terminals.map(item => item.pin), ['1', 'B6'])
+  assert.equal(aStub.pin, 'B6')
+  assert.equal(bStub.pin, 'A6')
+  assert.equal(aStub.lines[0].via, side.vias[0])
+  assert.equal(bStub.lines.length, 1)
+  assert.equal(b.steps[1].via, side.vias[0])
+  assert.throws(() => readCopperPath({ ...side, pads: side.pads.slice(0, 2) }, refs, parts,
+    { ref: 'USB6', pin: 'A6', openPin: 'B6' }), /悬空焊盘/)
+
+  const trace = { section, width: 0.15, length: 1, ground: true }
+  const via = { section, via: { spacing: null, d: 0.4, hole: 0.2, antipad: 0.64, returnDistance: 1 } }
+  const scenario = channelCases.stress
+  const modeled = lines => localizedLoads({ marks: [{ ...aStub, leg: 0, at: 0, branch: { length: 1, lines } }] },
+    true, true, { height: 1.6, scenario })[0]
+  const withVia = modeled([via, trace])
+  const withoutVia = modeled([trace])
+  assert.equal(withVia.viaCount, 1)
+  assert.equal(withVia.pin, 'B6')
+  assert.deepEqual(withVia.part.lines.map(item => item.type), ['C', 'L', 'C', 'line'])
+  assert.notDeepEqual(transfer(prepare([withVia.part], scenario), 2e9, 90).s21,
+    transfer(prepare([withoutVia.part], scenario), 2e9, 90).s21)
+})
+
+test('a measured USB Type-C orientation cannot hide an unresolved opposite orientation', () => {
+  const line = { section, width: 0.15, gap: 0.14, length: 10, ground: true }
+  const route = { spans: [{ section, length: 10, pLength: 10, nLength: 10, lines: [line] }],
+    joints: [], endpoints: [], loading: [] }
+  const result = simulateSignal({ orientations: [{ orientation: 'A', layout: route },
+    { orientation: 'B', detail: '缺少 B 组焊盘' }] },
+    { protocol: 'usb2', nets: ['D+', 'D-'], typeC: 'USB6' }, resolveSignalMode('usb2', 'high', 'data'), true)
+  assert.equal(result.decision, 'unknown')
+  assert.equal(result.displayOrientation, 'A')
+  assert.ok(result.eye.traces.length)
+  assert.deepEqual(result.orientations.map(item => item.decision), ['works', 'unknown'])
+  assert.deepEqual(result.orientations[1].limits, ['缺少 B 组焊盘'])
 })
 
 test('flow-through ESD pads on both legs contribute one paired capacitance', () => {

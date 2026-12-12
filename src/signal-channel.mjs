@@ -1,9 +1,8 @@
 import { makeEye, prepare, transfer } from './hdmi-channel.mjs'
-import { appendLoadedLine, channelCases, localizedLoads, returnCoverage, returnGeometry, RETURN_SEARCH_MM } from './channel-discontinuities.mjs'
+import { appendLoadedLine, channelCases, localizedLoads, returnCoverage, returnGeometry, RETURN_SEARCH_MM, viaParts } from './channel-discontinuities.mjs'
 import { microstripParameters } from './microstrip.mjs'
 
 const C0 = 299792458
-const MU0 = 4e-7 * Math.PI
 const db = pair => 20 * Math.log10(Math.max(1e-10, Math.hypot(...pair)))
 
 export const signalVerdicts = {
@@ -13,26 +12,13 @@ export const signalVerdicts = {
   unknown: '数据不足，无法判断能否使用',
 }
 
-function viaParts(via, height, er, scenario) {
-  const hIn = height / 25.4
-  const h = height * 1e-3
-  const self = 5.08 * hIn * (Math.log(4 * height / via.hole) + 1)
-  const spacing = via.spacing === null ? null : Math.max(0.1, via.spacing) * 1e-3
-  const mutual = spacing ? 1e9 * MU0 / (2 * Math.PI) *
-    (h * Math.asinh(h / spacing) - Math.hypot(h, spacing) + spacing) : 0
-  const dia = Math.max(via.d + 0.1, via.antipad ?? via.d + (scenario.stress ? 0.30 : 0.55))
-  const capacitance = 1.41 * er * hIn * via.d / (dia - via.d) * (spacing ? 0.25 : 0.50) * 1e-12
-  const inductance = ((spacing ? 2 * (self - mutual) : self) + scenario.returnL * (via.returnDistance ?? 4)) * 1e-9
-  return [{ type: 'C', value: capacitance }, { type: 'L', value: inductance }, { type: 'C', value: capacitance }]
-}
-
 function assemble(layout, differential, scenario, candidate) {
   const { stress } = scenario
   const parts = [{ type: 'C', value: (stress ? 0.30 : 0.12) * 1e-12 }]
   const sections = [], loading = []
   let lengthMm = 0, delay = 0, skew = 0
   for (const [i, span] of layout.spans.entries()) {
-    const loads = localizedLoads(span, differential, stress)
+    const loads = localizedLoads(span, differential, stress, { height: layout.height, scenario })
     loading.push(...loads.map(({ part, ...item }) => ({ ...item, at: lengthMm + item.at })))
     let spanDelay = 0, offset = 0
     for (const line of span.lines) {
@@ -92,8 +78,9 @@ function solveCase(channel, scenario, candidate, mode, target, plotData) {
   const recoverClock = candidate.protocol === 'usb3'
   const timing = { ui, risePs, eyeBandwidth: Math.min(24e9, 8 / ui), recoverClock, fixedPhase: !recoverClock, symmetricMask: true, plotData }
   const eye = evaluateEye ? makeEye(prepared, timing, target, termination) : null
+  // With matched ends the passive reciprocal channel has the same S21 in both directions.
   const reverseEye = eye && candidate.protocol === 'usb2' ?
-    makeEye([...prepared].reverse(), { ...timing, plotData: false }, target, termination) : null
+    (termination ? makeEye([...prepared].reverse(), { ...timing, plotData: false }, target, termination) : eye) : null
   const referenceEqualizedEye = eye && candidate.protocol === 'usb3' && mode.rateMHz === 5000 ?
     makeEye(prepared, { ...timing, eq: true, plotData: false }, target, termination) : null
   if (![loss, reflection, ...(clockHarmonicLossDb === null ? [] : [clockHarmonicLossDb]),
@@ -114,7 +101,7 @@ function compactCase({ loss, reflection, clockHarmonicLossDb, eye, reverseEye, r
     eye: metrics(eye), reverseEye: metrics(reverseEye), referenceEqualizedEye: metrics(referenceEqualizedEye) }
 }
 
-export function simulateSignal(layout, candidate, mode, plotData = true) {
+function simulateChannel(layout, candidate, mode, plotData) {
   const differential = candidate.nets.length === 2
   const target = candidate.protocol === 'pcie' && candidate.role === 'clock' ? 100 : mode.targetOhms
   const channel = assemble(layout, differential, channelCases.stress, candidate)
@@ -128,6 +115,9 @@ export function simulateSignal(layout, candidate, mode, plotData = true) {
     .reduce((total, section) => total + section.lengthMm, 0)
   const longest = known.reduce((best, item) => !best || item.lengthMm > best.lengthMm ? item : best, null)
   const vias = layout.joints.filter(joint => joint.via).map(joint => joint.via)
+  const branchVias = layout.spans.flatMap(span => span.marks ?? [])
+    .flatMap(mark => mark.branch?.lines ?? []).filter(line => line.via).map(line => line.via)
+  const allVias = [...vias, ...branchVias]
   const series = layout.joints.filter(joint => joint.series).flatMap(joint => joint.series)
   const coverage = 1 - ground.openingMm / channel.lengthMm
   const groundThresholdMm = Math.min(0.5, 0.05 * channel.lengthMm)
@@ -143,7 +133,7 @@ export function simulateSignal(layout, candidate, mode, plotData = true) {
     [ground.unresolvedMm + ground.branchUnresolvedMm > groundThresholdMm,
       `主线 ${ground.unresolvedMm.toFixed(2)} mm、支线 ${ground.branchUnresolvedMm.toFixed(2)} mm 的开口在距走线 ${RETURN_SEARCH_MM} mm 内未找到可核对的地铜` +
       `（${unconfirmedGround.map(item => item.reference).join('、') || '支线参考层'}），超过 ${groundThresholdMm.toFixed(2)} mm 门限。`],
-    [vias.some(via => via.returnDistance === null && via.antipad === null),
+    [allVias.some(via => via.returnDistance === null && via.antipad === null),
       '有换层过孔缺少可核对的回流孔和避空。'],
     [layout.loading.length, '这些中途焊盘或器件缺少寄生模型：' + layout.loading.join('、') + '。'],
     [layout.joints.some(joint => joint.mismatched), '差分两侧串联器件数值不同，缺少模式转换模型。'],
@@ -169,8 +159,13 @@ export function simulateSignal(layout, candidate, mode, plotData = true) {
     [maskFailed, '保守模型的归一化眼高或眼宽低于 70% 或 0.55 UI。'],
   ].filter(([applies]) => applies).map(([, reason]) => reason)
   const conditions = [...(layout.conditions ?? [])]
-  if (vias.some(via => via.incompleteClearance || via.antipad === null || via.returnDistance === null || via.returnDistance > 3)) {
+  if (allVias.some(via => via.incompleteClearance || via.antipad === null || via.returnDistance === null || via.returnDistance > 3)) {
     conditions.push('部分换层处避空不完整或最近回流过孔超过 3 mm，已按近似值计算，需核对这些换层的实际回流。')
+  }
+  const openBranchLengths = channel.loading.filter(load => load.pin).map(load => load.lengthMm)
+  if (candidate.typeC && mode.id === 'high' && openBranchLengths.some(length => length > 2.5)) {
+    conditions.push('最长 Type-C 开路支线为 ' + Math.max(...openBranchLengths).toFixed(2) +
+      ' mm，超过 2.5 mm 布局参考值，需实测该插向的高速余量。')
   }
   if (layout.magnetics && mode.id === '10' && candidate.protocol === 'ethernet') {
     conditions.push('G2406S 资料列出 100/1000BASE-T。10BASE-T 需确认磁性器件和 PHY 支持。')
@@ -190,7 +185,8 @@ export function simulateSignal(layout, candidate, mode, plotData = true) {
   return { decision, verdict: signalVerdicts[decision], mode, targetOhms: target,
     endpoints: layout.endpoints, lengthMm: channel.lengthMm, pLengthMm: layout.spans.reduce((sum, span) => sum + span.pLength, 0),
     nLengthMm: differential ? layout.spans.reduce((sum, span) => sum + span.nLength, 0) : null,
-    viaCount: vias.length, vias, series, delayPs: channel.delay * 1e12, skewPs: differential ? Math.abs(channel.skew) * 1e12 : null,
+    viaCount: vias.length, vias, ...(branchVias.length ? { branchVias } : {}),
+    series, delayPs: channel.delay * 1e12, skewPs: differential ? Math.abs(channel.skew) * 1e12 : null,
     lossDb: loss, reflectionDb: reflection, clockHarmonicLossDb, risePs,
     impedanceOhms: longest?.ohms ?? null, groundCoverage: coverage, unconfirmedGround, groundThresholdMm,
     returnPath: ground, loading: channel.loading, conditions, limits, problems,
@@ -198,4 +194,34 @@ export function simulateSignal(layout, candidate, mode, plotData = true) {
     eye: eye ? { height: eye.height, width: eye.width, ...(plotData ? { traces: eye.traces } : {}) } : null,
     ...(plotData ? { sweep, sections: channel.sections, sweepStartMHz, sweepEndMHz } : {}),
   }
+}
+
+export function simulateSignal(layout, candidate, mode, plotData = true) {
+  if (!layout.orientations) return simulateChannel(layout, candidate, mode, plotData)
+  const outcomes = layout.orientations.map(({ orientation, layout: route, detail }) => {
+    try {
+      if (!route) throw new Error(detail)
+      return { orientation, ...simulateChannel(route, candidate, mode, plotData) }
+    } catch (error) {
+      return { orientation, mode, decision: 'unknown', verdict: signalVerdicts.unknown,
+        limits: [String(error?.message || error)], conditions: [], problems: [] }
+    }
+  })
+  const severity = { works: 0, conditional: 1, unknown: 2, fails: 3 }
+  const worstFirst = (a, b) => severity[b.decision] - severity[a.decision] ||
+    Math.min(a.eye?.width ?? 1, a.cases?.stress.reverseEye?.width ?? 1) -
+    Math.min(b.eye?.width ?? 1, b.cases?.stress.reverseEye?.width ?? 1) || b.lossDb - a.lossDb
+  const ranked = [...outcomes].sort(worstFirst)
+  const display = ranked.find(item => Number.isFinite(item.lengthMm)) ?? ranked[0]
+  const { decision, verdict } = ranked[0]
+  const orientations = outcomes.map(({ sweep, sections, eye, ...summary }) =>
+    ({ ...summary, eye: eye ? { height: eye.height, width: eye.width } : null }))
+  const alternate = outcomes.find(item => item !== display && item.sweep)
+  const alternatePlot = alternate && {
+    orientation: alternate.orientation, lengthMm: alternate.lengthMm, risePs: alternate.risePs, eye: alternate.eye,
+    sections: alternate.sections, sweep: alternate.sweep, sweepStartMHz: alternate.sweepStartMHz,
+    sweepEndMHz: alternate.sweepEndMHz, targetOhms: alternate.targetOhms,
+  }
+  return { ...display, decision, verdict, displayOrientation: display.orientation, orientations,
+    ...(alternatePlot ? { alternatePlot } : {}) }
 }

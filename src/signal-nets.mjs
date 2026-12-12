@@ -22,6 +22,16 @@ const pairRules = [
 
 const rgmiiRule = /^(?:PHY\d*|RGMII\d*|(?:G?MAC|ETH)\d*)[_-]([RT]X[_-]?(?:D[0-3]|EN|DV|CTL|C(?:LK)?))$/i
 
+export function usb2TypeCPorts(components) {
+  return components.flatMap(part => {
+    if (!/TYPE[-_ ]?C|USB[-_ ]?C(?!ONN)/i.test(part.model)) return []
+    const pins = new Map(part.pins.map(pin => [String(pin.number).toUpperCase(), pin.net]))
+    const p = pins.get('A6'), n = pins.get('A7')
+    return p && n && p !== n && p === pins.get('B6') && n === pins.get('B7') ?
+      [{ ref: part.ref, nets: [p, n] }] : []
+  })
+}
+
 export async function loadSignalNets(api) {
   const snapshot = await readPcbSnapshot(api)
   return { ...snapshot, candidates: classifySignals(snapshot.names, snapshot.components) }
@@ -30,6 +40,8 @@ export async function loadSignalNets(api) {
 export function classifySignals(names, components) {
   const byName = new Map(names.map(name => [name.toUpperCase(), name]))
   const endpoints = new Map(names.map(name => [name, new Set()]))
+  const typeCPorts = usb2TypeCPorts(components).filter(({ nets }) => nets.every(net => endpoints.has(net)))
+  const typeCNets = new Set(typeCPorts.flatMap(({ nets }) => nets))
   for (const part of components) for (const pin of part.pins) endpoints.get(pin.net)?.add(part.ref)
   const make = (protocol, p, n, role, shared) => {
     const nets = n ? [p, n] : [p]
@@ -43,6 +55,7 @@ export function classifySignals(names, components) {
       if (!pattern.test(name)) continue
       const negative = byName.get(opposite(name).toUpperCase())
       if (!negative || negative === name) continue
+      if (protocol === 'usb2' && (typeCNets.has(name) || typeCNets.has(negative))) continue
       const shared = protocol === 'usb3' && /\/SATA/i.test(name)
       candidates.push(make(protocol, name, negative, clock?.test(name) ? 'clock' : 'data', shared))
       if (shared) candidates.push(make('sata', name, negative, 'data', true))
@@ -59,6 +72,11 @@ export function classifySignals(names, components) {
         candidates.push(make('rgmii', name, null, /[RT]X[_-]?C(?:LK)?$/i.test(rgmii[1]) ? 'clock' : 'data', false))
       }
     }
+  }
+  for (const { ref, nets: [p, n] } of typeCPorts) {
+    if (candidates.some(candidate => candidate.protocol === 'usb2' && candidate.nets[0] === p && candidate.nets[1] === n)) continue
+    const unique = typeCPorts.filter(port => port.nets.includes(p) || port.nets.includes(n)).length === 1
+    candidates.push({ ...make('usb2', p, n, 'data', false), ...(unique ? { typeC: ref } : {}) })
   }
   return candidates
 }

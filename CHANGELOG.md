@@ -2,9 +2,15 @@
 
 ## 未发布 · Unreleased
 
+- **USB-C 的 USB 2.0 自动识别与双插向仿真**。按连接器 A6/B6 和 A7/B7 的实际网表查找差分对，支持 `D+`、`D-` 等通用网名。两种插向分别还原主线及另一侧的开路支线，把支线换层、过孔、焊盘与回流开口计入模型。每个速率档展示两种插向的结论，眼图和频响图可切换插向。
+- **Automatic USB-C USB 2.0 discovery and dual-orientation screening**. Recognize generic data-net names by the receptacle pin mapping, then simulate both orientations with their actual open stubs, through vias, pad loads, and return-path gaps. Each preset reports both verdicts, with switchable plots.
 - **本地识别优先**。打开或刷新面板先列出网表核对过的本地候选。选中的未知信号，或带高速网名与引脚线索但规则未识别的信号，会自动交给已配置的 Codex 或本机文本模型补认。AI 运行期间可初筛已列出的通道。
 - **缩短 Codex 识别回复**。桥接给常见候选编号，Codex 只返回确认的编号和新增结果，扩展仍核对原始网表。识别、分档仿真和缓存流程保持兼容。
 - **Local-first discovery and shorter Codex output**. Show verified local candidates immediately. Automatically send unresolved selected nets or unresolved high-speed hints to Codex or the configured local model. Codex approves numbered candidates and supplies additional signals when needed.
+
+验证记录。23 项本地测试通过。用嘉立创 EDA 专业版 4.1.128 的官方 CLI 自动识别实板上的 USB-C 数据对，完成三个速率档的双插向仿真并核对两个插向的眼图数据。结果保留回流路径无法确认时的「数据不足」判断。
+
+Verification covered 23 local tests and automatic discovery on a live PCB through the official JLCEDA Pro 4.1.128 CLI. Both orientations were simulated at all three USB 2.0 rates. Eye traces were verified for each orientation. The report retained the insufficient-data verdict where the return path could not be confirmed.
 
 ## v0.8.1
 

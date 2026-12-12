@@ -67,6 +67,31 @@ test('the model cannot invent nets or mispair known USB nets', async () => {
   assert.throws(() => readIdentifiedSignals(inventory, names, hints, 'unstructured answer'), /无法|没有返回/)
 })
 
+test('Type-C pin mapping identifies generic USB 2.0 nets on an unselected board', async () => {
+  const api = fixture()
+  const pair = ['D+', 'D-']
+  const pinInfoMap = Object.fromEntries(['A6', 'A7', 'B6', 'B7'].map((number, i) =>
+    [number, { number, net: pair[i % 2] }]))
+  api.pcb_Net.getAllNetsName = async () => pair
+  api.pcb_Net.getNetlist = async () => JSON.stringify({ components: {
+    USB6: { props: { DeviceName: 'TYPEC-305-ACP16H458' }, pinInfoMap },
+    M1: { props: { DeviceName: 'Raspberry Pi CM0' }, pinInfoMap: {
+      36: { number: '36', net: pair[0] }, 35: { number: '35', net: pair[1] },
+    } },
+  } })
+  api.pcb_SelectControl.getAllSelectedPrimitives = async () => []
+  api.pcb_PrimitiveLine.getAll = async () => pair.map(net => ({ getState_Net: () => net }))
+  const inventory = await loadSignalInventory(api)
+  const { candidates } = identifyLocalSignals(inventory)
+  assert.equal(candidates.length, 1)
+  assert.equal(candidates[0].typeC, 'USB6')
+  assert.deepEqual(candidates[0].nets, pair)
+  assert.deepEqual(findSignalsNeedingAi(inventory, candidates), [])
+  assert.throws(() => buildSignal(inventory, { protocol: 'usb2', p: 'D-', n: 'D+' }, 'ai'), /引脚映射/)
+  const cli = await run(api, { operation: 'signals', protocol: 'usb2', boardId: board.uuid })
+  assert.equal(cli.candidates[0].typeC, 'USB6')
+})
+
 test('desktop model selections are verified by current board and net names', async () => {
   const api = fixture()
   const { board: target } = await run(api, { operation: 'inventory' })

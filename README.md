@@ -54,6 +54,8 @@ npm run build
 
 **接口条件**。USB 2.0 检查两个方向。USB 3.x 5 Gb/s 额外给出 USB-IF 参考均衡的敏感度结果；双通道档和更高速档需核对其他通道和收发器。D-PHY 的结果覆盖 HS，识别到 GM8775C 时应用 1 Gb/s/通道上限。以太网 MDI 报告所选铜段的频响，磁性器件和网线需按档位确认。RGMII 按 CMOS 负载估算，报告已识别的 RTL8211F 延时绑带，仍需核对两方向的 MAC/PHY 配置与 setup/hold。PHY 参考时钟可选 25/125 MHz。 [USB-IF 参考均衡](https://www.usb.org/sites/default/files/USB_Superspeed_Equalizer_Design_Guidelines_2011-06-10.pdf#page=9) · [TI RGMII 时序](https://www.ti.com/lit/an/snla243/snla243.pdf)
 
+**USB-C 的 USB 2.0 支线**。A6/B6 同网且 A7/B7 同网时，扩展按实际连接器引脚自动识别，即使网名只有 `D+`、`D-`。每个档位分别计算两个插向及各自的双向眼图指标，另一侧引脚按包含焊盘电容和贯穿过孔的开路支线处理。图表可以切换插向，并显示受走线参考地与支线影响的结果。待确认的信号仍由所选 AI 补认，面板保留手动添加供补救。[TI USB Type-C 布局参考](https://www.ti.com/lit/an/slla459/slla459.pdf)
+
 **保护器件**。内置 RCLAMP0524P、0402ESDA-05N 和 ESD5344D 的等效电容/寄生模型。报告中的典型与保守电容用于比较余量。保守假设值可高于资料表中的典型值。 [RCLAMP0524P](https://file.elecfans.com/web1/M00/ED/12/o4YBAGCKTdGAP8YxAG8cA9AKB8k447.pdf#page=2) · [0402ESDA-05N](https://www.lcsc.com/product-detail/Diodes-ESD_Bourne-Semicon-Shenzhen-0402ESDA-05N_C316049.html)
 
 ### AI 模型
@@ -182,6 +184,8 @@ Reports distinguish “expected to work,” “expected not to work,” “expec
 **Model coverage**. The solver follows outer-layer lines, arcs, pads, and through vias. It models series resistors and coupling capacitors, open stubs, simple loaded branches, and RCLAMP0524P, 0402ESDA-05N, and ESD5344D protection devices. It samples return-plane openings, searches up to 2.5 mm laterally for known ground copper, and estimates via parasitics from the stackup, clearance, and nearest return via. Typical and conservative cases indicate sensitivity. Complex branching and missing geometry or models are reported explicitly.
 
 **Link conditions**. USB 2.0 is screened in both directions. USB 3.x Gen 1 includes a reference equalizer sensitivity case. D-PHY covers HS signaling and applies the 1 Gb/s per lane limit when it sees a GM8775C endpoint. Ethernet MDI results cover the selected copper segment. RGMII lists detected RTL8211F delay straps and the remaining firmware and setup/hold checks. PHY reference clock presets cover 25 and 125 MHz. [USB-IF reference equalizer](https://www.usb.org/sites/default/files/USB_Superspeed_Equalizer_Design_Guidelines_2011-06-10.pdf#page=9) · [TI RGMII timing](https://www.ti.com/lit/an/snla243/snla243.pdf)
+
+**USB 2.0 stubs on USB-C**. The extension automatically recognizes the port from A6/B6 and A7/B7 pin continuity, including generic `D+` and `D-` net names. Each preset checks both plug orientations and both transmit directions. The unused contacts form open stubs with pad capacitance and any through vias. Use the orientation selector to view each simulated eye, impedance profile, and frequency response. The configured AI still reviews unresolved candidates. Manual entry remains available for recovery. [TI USB Type-C layout reference](https://www.ti.com/lit/an/slla459/slla459.pdf)
 
 ### AI models
 

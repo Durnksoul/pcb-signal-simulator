@@ -65,14 +65,34 @@ export async function readSignalLayout(api, snapshot, candidate, geometryPromise
   if (!snapshot.candidates.includes(candidate)) throw new Error('当前 PCB 没有匹配的信号。')
   const geometry = await (geometryPromise ?? readBoardGeometry(api))
   const parts = new Map(snapshot.components.map(part => [part.ref, part]))
-  const cache = new Map()
-  const read = net => {
-    if (!cache.has(net)) cache.set(net, readSide(api, net, true).then(side => readCopperPath(side, geometry.refs, parts)))
-    return cache.get(net)
+  const sides = new Map()
+  async function readLayout(sinks) {
+    const paths = new Map()
+    const read = net => {
+      if (!sides.has(net)) sides.set(net, readSide(api, net, true))
+      if (!paths.has(net)) paths.set(net, sides.get(net).then(side => readCopperPath(side, geometry.refs, parts, sinks?.get(net))))
+      return paths.get(net)
+    }
+    const conductors = await Promise.all(candidate.nets.map(net => traceConductor(net, read, parts)))
+    return modelSignalLayout(conductors, geometry, parts, candidate)
   }
-  const conductors = await Promise.all(candidate.nets.map(net => traceConductor(net, read, parts)))
+  let result
+  if (candidate.protocol === 'usb2' && candidate.typeC) {
+    const orientations = await Promise.all(['A', 'B'].map(async orientation => {
+      const inactive = orientation === 'A' ? 'B' : 'A'
+      const sinks = new Map(candidate.nets.map((net, i) => [net, {
+        ref: candidate.typeC, pin: orientation + (6 + i), openPin: inactive + (6 + i),
+      }]))
+      try {
+        return { orientation, layout: await readLayout(sinks) }
+      } catch (error) {
+        return { orientation, detail: String(error?.message || error) }
+      }
+    }))
+    result = { orientations }
+  } else result = await readLayout()
   await currentBoard(api, snapshot.board)
-  return modelSignalLayout(conductors, geometry, parts, candidate)
+  return result
 }
 
 function modelSignalLayout(conductors, geometry, parts, candidate) {
@@ -100,26 +120,61 @@ function modelSignalLayout(conductors, geometry, parts, candidate) {
         joint.series?.type !== routes[0].joints[i].series?.type))) {
     throw new Error('信号走线的换层或串联器件拓扑无法对齐。')
   }
-  const sections = layers.map(layer => readSection(stackup, layer))
-  if (sections.some(section => !(positive(section.height) && positive(section.thickness) && section.er >= 1))) {
-    throw new Error('实际叠层缺少可用的介质厚度、铜厚或介电常数。')
+  const byLayer = new Map()
+  function sectionFor(layer) {
+    if (!byLayer.has(layer)) {
+      const section = readSection(stackup, layer)
+      if (!(positive(section.height) && positive(section.thickness) && section.er >= 1)) {
+        throw new Error('实际叠层缺少可用的介质厚度、铜厚或介电常数。')
+      }
+      byLayer.set(layer, section)
+    }
+    return byLayer.get(layer)
   }
-  const indexed = indexReferencePlanes(planes, sections)
+  const sections = layers.map(sectionFor)
+  const references = new Map()
+  const referenceFor = section => {
+    if (!references.has(section.referenceId)) references.set(section.referenceId, indexReferencePlanes(planes, [section]))
+    return references.get(section.referenceId)
+  }
+  function viaModel(vias, from, to) {
+    const byReference = [...new Set([from, to].map(section => section.referenceId))]
+      .map(id => nearVia(vias, references.get(id), grounds))
+    const clearances = byReference.map(model => model.antipad).filter(value => value !== null)
+    return { ...byReference[0], antipad: clearances.length ? Math.min(...clearances) : null,
+      incompleteClearance: clearances.length !== byReference.length }
+  }
+  function modelBranch(steps) {
+    const { blocks, joints } = divideRoute({ steps })
+    const lines = []
+    let length = 0
+    for (const [i, block] of blocks.entries()) {
+      if (block.length) {
+        const section = sectionFor(block[0].layer)
+        const span = sampleSpan([block], section, referenceFor(section))
+        length += span.length
+        lines.push(...span.lines)
+      }
+      const joint = joints[i]
+      if (joint?.via) {
+        const from = sectionFor(joint.fromLayer), to = sectionFor(joint.toLayer)
+        referenceFor(from)
+        referenceFor(to)
+        lines.push({ via: viaModel([joint.via], from, to), section: from })
+      }
+    }
+    return { lines, length }
+  }
   const spans = sections.map((section, i) => {
-    const reference = indexed.filter(plane => plane.layer === section.referenceId)
+    const reference = referenceFor(section)
     const blocks = routes.map(route => route.blocks[i])
     const span = { ...sampleSpan(blocks, section, reference), layer: layers[i], section }
-    return { ...span, marks: collectSpanMarks(blocks, span, reference, sampleSpan) }
+    return { ...span, marks: collectSpanMarks(blocks, span, reference, sampleSpan, modelBranch) }
   })
   const joints = routes[0].joints.map((joint, i) => {
     if (joint.via) {
       const vias = routes.map(route => route.joints[i].via)
-      const referenceIds = new Set([sections[i].referenceId, sections[i + 1].referenceId])
-      const byReference = [...referenceIds].map(id => nearVia(vias, indexed.filter(plane => plane.layer === id), grounds))
-      const dimensions = byReference[0]
-      const clearances = byReference.map(model => model.antipad).filter(value => value !== null)
-      return { via: { ...dimensions, antipad: clearances.length ? Math.min(...clearances) : null,
-        incompleteClearance: clearances.length !== byReference.length } }
+      return { via: viaModel(vias, sections[i], sections[i + 1]) }
     }
     const series = routes.map(route => route.joints[i].series)
     const mismatched = series.length === 2 && series[0].value !== series[1].value
@@ -127,7 +182,9 @@ function modelSignalLayout(conductors, geometry, parts, candidate) {
   })
   const scale = { mm: 1, mil: MIL, um: 0.001, 'μm': 0.001, 'µm': 0.001, in: 25.4, inch: 25.4 }[String(stackup.unit).toLowerCase().trim()]
   const height = stackup.totalThickness * scale
-  if (joints.some(joint => joint.via) && !(positive(height) && height < 10)) throw new Error('PCB 总板厚无法确认。')
+  const hasVia = joints.some(joint => joint.via) ||
+    spans.some(span => span.marks.some(mark => mark.branch?.lines.some(line => line.via)))
+  if (hasVia && !(positive(height) && height < 10)) throw new Error('PCB 总板厚无法确认。')
   const loading = [...new Set(conductors.flatMap(item => item.extra))]
   const sharedSataWithoutEndpoint = candidate.protocol === 'sata' && candidate.shared &&
     ![first.from, first.to].some(item => /\bSATA\b/i.test(parts.get(item.ref)?.model ?? ''))
